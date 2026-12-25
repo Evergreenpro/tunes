@@ -1,8 +1,8 @@
 Package: com.evergreenpro.openmusic
 Conflicts: com.example.tunes
 Replaces: com.example.tunes
-Name: Tunes
-Version: 0.2
+Name: OpenMusic
+Version: 0.3
 Architecture: iphoneos-arm
 Description: Simple music player with scrobbling
 Maintainer: me

@@ -9,9 +9,9 @@
 #import "Convert.h"
 #define D [NSUserDefaults standardUserDefaults]
 static NSMutableArray *Library;
-static NSDictionary *TunesLists;
+static NSDictionary *OpenMusicLists;
 static NSDictionary *Playlists(void) {
-  NSMutableDictionary *m = [TunesLists ?: @{} mutableCopy];
+  NSMutableDictionary *m = [OpenMusicLists ?: @{} mutableCopy];
   [m addEntriesFromDictionary:[D dictionaryForKey:@"playlists"] ?: @{}];
   return m;
 }
@@ -63,7 +63,7 @@ static NSPredicate *Match(NSString *key, NSString *value) {
   return [NSPredicate predicateWithBlock:^BOOL(NSDictionary *t, NSDictionary *b) { return [Artists(t) containsObject:value]; }];
 }
 static NSString *CachePath(NSString *name) {
-  return [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"TunesCache"] stringByAppendingPathComponent:name];
+  return [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"OpenMusicCache"] stringByAppendingPathComponent:name];
 }
 static NSString *ThumbPath(NSDictionary *t) {
   const char *c = ([t[@"album"] isEqual:@"Unknown Album"] ? Id(t) : [NSString stringWithFormat:@"%@|%@", t[@"artist"], t[@"album"]]).UTF8String;
@@ -114,7 +114,7 @@ static UIImage *FullArt(NSDictionary *t) {
 }
 static void Publish(NSArray *a, NSDictionary *lists) {
   dispatch_async(dispatch_get_main_queue(), ^{
-    TunesLists = lists; Library = [a mutableCopy];
+    OpenMusicLists = lists; Library = [a mutableCopy];
     [Images() removeAllObjects];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"lib" object:nil];
   });
