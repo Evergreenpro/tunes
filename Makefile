@@ -8,7 +8,7 @@ OPUS = deps/opus
 -include $(OPUS)/celt_sources.mk
 -include $(OPUS)/silk_sources.mk
 -include $(OPUS)/opus_sources.mk
-Tunes_FILES = main.m Audio.m Scrobbler.m deps/ogg/src/bitwise.c deps/ogg/src/framing.c
+Tunes_FILES = main.m Audio.m Scrobbler.m Convert.m deps/ogg/src/bitwise.c deps/ogg/src/framing.c
 Tunes_FILES += $(addprefix $(OPUS)/,$(CELT_SOURCES) $(SILK_SOURCES) $(SILK_SOURCES_FLOAT) $(OPUS_SOURCES) $(OPUS_SOURCES_FLOAT))
 Tunes_FILES += $(addprefix deps/opusfile/src/,info.c internal.c opusfile.c stream.c)
 Tunes_FRAMEWORKS = UIKit AVFoundation MediaPlayer CoreMedia CoreText
@@ -18,6 +18,7 @@ Tunes_CFLAGS = -DOPUS_BUILD -DUSE_ALLOCA -DHAVE_LRINTF -Ideps -Ideps/ogg/include
 main.m_CFLAGS = -fobjc-arc
 Audio.m_CFLAGS = -fobjc-arc
 Scrobbler.m_CFLAGS = -fobjc-arc
+Convert.m_CFLAGS = -fobjc-arc
 include $(THEOS_MAKE_PATH)/application.mk
 after-install::
 	install.exec "uicache"

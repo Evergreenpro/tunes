@@ -58,19 +58,19 @@ static void Header(FILE *f, uint32_t rate, uint16_t ch, uint32_t bytes) {
   fwrite(&align, 2, 1, f); fwrite(&bits, 2, 1, f); fwrite("data", 1, 4, f); fwrite(&bytes, 4, 1, f);
 }
 // FLAC and Opus are decoded to a temporary WAV. Everything else plays directly.
-NSURL *PlayableURL(NSURL *url) {
+BOOL DecodeTo(NSURL *url, NSURL *dest) {
   NSString *ext = url.pathExtension.lowercaseString;
   BOOL flac = [ext isEqual:@"flac"], opus = [ext isEqual:@"opus"];
-  if (!url.isFileURL || (!flac && !opus)) return url;
-  NSString *out = [NSTemporaryDirectory() stringByAppendingPathComponent:@"now.wav"];
+  NSString *out = dest.path;
   [[NSFileManager defaultManager] removeItemAtPath:out error:nil];
   drflac *d = flac ? drflac_open_file(url.path.fileSystemRepresentation, NULL) : NULL;
   OggOpusFile *o = opus ? op_open_file(url.path.fileSystemRepresentation, NULL) : NULL;
-  if (!d && !o) return nil;
+  if (!d && !o) return NO;
   FILE *f = fopen(out.fileSystemRepresentation, "wb");
+  if (!f) { if (d) drflac_close(d); if (o) op_free(o); return NO; }
   uint32_t rate = d ? d->sampleRate : 48000, total = 0; uint16_t ch = d ? d->channels : 2;
   Header(f, rate, ch, 0);
-  static int16_t buf[5760 * 8];
+  int16_t *buf = malloc(sizeof(int16_t) * 5760 * 8);
   for (;;) {
     long n = d ? (long)drflac_read_pcm_frames_s16(d, 4096, buf) : op_read_stereo(o, buf, 5760 * 2);
     if (n <= 0) break;
@@ -79,5 +79,12 @@ NSURL *PlayableURL(NSURL *url) {
   Header(f, rate, ch, total); fclose(f);
   if (d) drflac_close(d);
   if (o) op_free(o);
-  return [NSURL fileURLWithPath:out];
+  free(buf);
+  return YES;
+}
+NSURL *PlayableURL(NSURL *url) {
+  NSString *ext = url.pathExtension.lowercaseString;
+  if (!url.isFileURL || !([ext isEqual:@"flac"] || [ext isEqual:@"opus"])) return url;
+  NSURL *out = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"now.wav"]];
+  return DecodeTo(url, out) ? out : nil;
 }
