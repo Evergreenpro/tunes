@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <CoreText/CoreText.h>
+#import <CommonCrypto/CommonDigest.h>
 #import "Audio.h"
 #import "Scrobbler.h"
 #define D [NSUserDefaults standardUserDefaults]
@@ -14,6 +15,9 @@ static NSDictionary *Playlists(void) {
 }
 // Material Symbols Rounded (Apache 2.0), the subset Mornye ships.
 static UIImage *Icon(NSString *n, CGFloat size) {
+  static NSCache *made; if (!made) made = [NSCache new];
+  NSString *ck = [NSString stringWithFormat:@"%@%.0f", n, size];
+  if ([made objectForKey:ck]) return [made objectForKey:ck];
   NSDictionary *codes = @{@"play":@0xe037, @"pause":@0xe034, @"next":@0xe044, @"prev":@0xe045, @"shuffle":@0xe043, @"lyrics":@0xec0b, @"queue":@0xe03d, @"search":@0xef7a, @"library":@0xe030, @"settings":@0xe8b8, @"moon":@0xf159, @"heart":@0xe87e};
   static NSArray *fd; if (!fd) fd = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)[[NSBundle mainBundle] URLForResource:@"MornyeSymbolsRounded" withExtension:@"ttf"]));
   UIFont *f = CFBridgingRelease(CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)fd.firstObject, size*1.1, NULL));
@@ -24,49 +28,99 @@ static UIImage *Icon(NSString *n, CGFloat size) {
   UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
   [g drawAtPoint:CGPointMake((size-z.width)/2, (size-z.height)/2) withAttributes:at];
   UIImage *i = UIGraphicsGetImageFromCurrentImageContext(); UIGraphicsEndImageContext();
-  return [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+  i = [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]; [made setObject:i forKey:ck]; return i;
 }
-static void LoadLibrary(void) {
+static NSString *Id(NSDictionary *t) { return [t[@"url"] absoluteString]; }
+static NSString *CachePath(NSString *name) {
+  return [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"TunesCache"] stringByAppendingPathComponent:name];
+}
+static NSString *ThumbPath(NSDictionary *t) {
+  const char *c = ([t[@"album"] isEqual:@"Unknown Album"] ? Id(t) : [NSString stringWithFormat:@"%@|%@", t[@"artist"], t[@"album"]]).UTF8String;
+  unsigned char h[16]; CC_MD5(c, (CC_LONG)strlen(c), h);
+  return CachePath([[[NSData dataWithBytes:h length:16] base64EncodedStringWithOptions:0] stringByReplacingOccurrencesOfString:@"/" withString:@"_"]);
+}
+static UIImage *Folder(NSURL *u) {
+  return u.isFileURL ? [UIImage imageWithContentsOfFile:[u.path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"cover.jpg"]] : nil;
+}
+static void SaveThumb(NSDictionary *t, UIImage *i) {
+  if (!i) return;
+  UIGraphicsBeginImageContextWithOptions(CGSizeMake(300, 300), YES, 1);
+  [i drawInRect:CGRectMake(0, 0, 300, 300)];
+  UIImage *small = UIGraphicsGetImageFromCurrentImageContext(); UIGraphicsEndImageContext();
+  [UIImageJPEGRepresentation(small, .8) writeToFile:ThumbPath(t) atomically:YES];
+}
+static NSCache *Images(void) { static NSCache *c; if (!c) { c = [NSCache new]; c.countLimit = 120; } return c; }
+// Small cached cover, safe to call while scrolling.
+static UIImage *Art(NSDictionary *t) {
+  if (!t) return nil;
+  NSString *p = ThumbPath(t);
+  UIImage *i = [Images() objectForKey:p];
+  if (!i && (i = [UIImage imageWithContentsOfFile:p])) [Images() setObject:i forKey:p];
+  return i;
+}
+// Large cover, only for the current song.
+static UIImage *FullArt(NSDictionary *t) {
+  static NSString *last; static UIImage *img;
+  if (!t) return nil;
+  if ([Id(t) isEqual:last]) return img;
+  last = Id(t); img = nil;
+  NSURL *u = t[@"url"];
+  if (t[@"pid"]) {
+    MPMediaQuery *q = [MPMediaQuery songsQuery];
+    [q addFilterPredicate:[MPMediaPropertyPredicate predicateWithValue:t[@"pid"] forProperty:MPMediaItemPropertyPersistentID]];
+    img = [((MPMediaItem *)q.items.firstObject).artwork imageWithSize:CGSizeMake(500, 500)];
+  } else if (u.isFileURL) { NSData *d = TrackFromFile(u.path)[@"art"]; if (d) img = [UIImage imageWithData:d]; }
+  if (!img) img = Folder(u) ?: Art(t);
+  return img;
+}
+static void Publish(NSArray *a, NSDictionary *lists) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    TunesLists = lists; Library = [a mutableCopy];
+    [Images() removeAllObjects];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"lib" object:nil];
+  });
+}
+static void Scan(BOOL force) {
+  static dispatch_queue_t q; if (!q) q = dispatch_queue_create("scan", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
   NSArray *folders = [D arrayForKey:@"folders"];
-  dispatch_async(dispatch_get_global_queue(0, 0), ^{
-    NSMutableDictionary *all = [NSMutableDictionary dictionary];
-    for (MPMediaItem *i in [MPMediaQuery songsQuery].items) {
+  dispatch_async(q, ^{
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (force) [fm removeItemAtPath:CachePath(@"") error:nil];
+    [fm createDirectoryAtPath:CachePath(@"") withIntermediateDirectories:YES attributes:nil error:nil];
+    NSDictionary *old = [NSKeyedUnarchiver unarchiveObjectWithFile:CachePath(@"library")];
+    NSMutableDictionary *known = [NSMutableDictionary dictionary];
+    for (NSDictionary *t in old[@"tracks"]) known[Id(t)] = t;
+    if (old && !Library.count) Publish(old[@"tracks"], old[@"lists"]); // show the cache at once
+    NSMutableDictionary *all = [NSMutableDictionary dictionary], *lists = [NSMutableDictionary dictionary];
+    for (MPMediaItem *i in [MPMediaQuery songsQuery].items) @autoreleasepool {
       if (!i.assetURL || i.hasProtectedAsset) continue;
-      NSMutableDictionary *t = [@{@"url": i.assetURL, @"title": i.title ?: @"Unknown", @"artist": i.artist ?: @"Unknown Artist",
-        @"album": i.albumTitle ?: @"Unknown Album", @"duration": @(i.playbackDuration), @"added": i.dateAdded ?: [NSDate distantPast]} mutableCopy];
-      if (i.artwork) t[@"item"] = i;
-      all[i.assetURL.absoluteString] = t;
+      NSDictionary *t = @{@"url": i.assetURL, @"pid": @(i.persistentID), @"title": i.title ?: @"Unknown", @"artist": i.artist ?: @"Unknown Artist",
+        @"album": i.albumTitle ?: @"Unknown Album", @"duration": @(i.playbackDuration), @"added": i.dateAdded ?: [NSDate distantPast]};
+      if (![fm fileExistsAtPath:ThumbPath(t)]) SaveThumb(t, [i.artwork imageWithSize:CGSizeMake(300, 300)]);
+      all[Id(t)] = t;
     }
-    NSMutableDictionary *lists = [NSMutableDictionary dictionary];
     for (MPMediaPlaylist *pl in [MPMediaQuery playlistsQuery].collections) {
       NSString *name = [pl valueForProperty:MPMediaPlaylistPropertyName];
       if (name) lists[name] = [pl.items valueForKeyPath:@"assetURL.absoluteString"];
     }
-    NSFileManager *fm = [NSFileManager defaultManager];
     for (NSString *dir in folders) for (NSString *p in [fm enumeratorAtPath:dir]) @autoreleasepool {
       NSString *full = [dir stringByAppendingPathComponent:p];
+      NSDate *date = [fm attributesOfItemAtPath:full error:nil].fileModificationDate ?: [NSDate distantPast];
+      NSString *ident = [NSURL fileURLWithPath:full].absoluteString;
+      if ([known[ident][@"added"] isEqual:date]) { all[ident] = known[ident]; continue; } // unchanged file
       NSMutableDictionary *t = [TrackFromFile(full) mutableCopy];
       if (!t) continue;
-      t[@"added"] = [fm attributesOfItemAtPath:full error:nil].fileModificationDate ?: [NSDate distantPast];
-      all[[t[@"url"] absoluteString]] = t;
+      t[@"added"] = date;
+      if (![fm fileExistsAtPath:ThumbPath(t)]) SaveThumb(t, t[@"art"] ? [UIImage imageWithData:t[@"art"]] : Folder(t[@"url"]));
+      [t removeObjectForKey:@"art"]; [t removeObjectForKey:@"lyrics"];
+      all[Id(t)] = t;
     }
     NSArray *a = [all.allValues sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"title" ascending:YES selector:@selector(localizedCaseInsensitiveCompare:)]]];
-    dispatch_async(dispatch_get_main_queue(), ^{ TunesLists = lists; Library = [a mutableCopy]; [[NSNotificationCenter defaultCenter] postNotificationName:@"lib" object:nil]; });
+    [NSKeyedArchiver archiveRootObject:@{@"tracks": a, @"lists": lists} toFile:CachePath(@"library")];
+    if (![old[@"tracks"] isEqual:a] || ![old[@"lists"] isEqual:lists] || force) Publish(a, lists);
   });
 }
-static NSString *Id(NSDictionary *t) { return [t[@"url"] absoluteString]; }
-static UIImage *Art(NSDictionary *t) {
-  if (!t) return nil;
-  static NSCache *cache; if (!cache) { cache = [NSCache new]; cache.countLimit = 60; }
-  UIImage *i = [cache objectForKey:Id(t)];
-  if (i) return i;
-  NSURL *u = t[@"url"];
-  if (t[@"item"]) i = [((MPMediaItem *)t[@"item"]).artwork imageWithSize:CGSizeMake(500, 500)];
-  else if (t[@"art"]) i = [UIImage imageWithData:t[@"art"]];
-  else if (u.isFileURL) i = [UIImage imageWithContentsOfFile:[u.path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"cover.jpg"]];
-  if (i) [cache setObject:i forKey:Id(t)];
-  return i;
-}
+static void LoadLibrary(void) { Scan(NO); }
 static NSArray *Tracks(NSArray *ids) {
   NSDictionary *m = [NSDictionary dictionaryWithObjects:Library forKeys:[Library valueForKeyPath:@"url.absoluteString"]];
   return [[m objectsForKeys:ids ?: @[] notFoundMarker:@0] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self != 0"]];
@@ -125,7 +179,7 @@ static NSArray *Tracks(NSArray *ids) {
   NSMutableDictionary *m = [@{MPMediaItemPropertyTitle: self.track[@"title"], MPMediaItemPropertyArtist: self.track[@"artist"],
     MPMediaItemPropertyPlaybackDuration: self.track[@"duration"], MPNowPlayingInfoPropertyElapsedPlaybackTime: @(MAX(0, CMTimeGetSeconds(self.av.currentTime) ?: 0)),
     MPNowPlayingInfoPropertyPlaybackRate: @(self.av.rate)} mutableCopy];
-  UIImage *img = Art(self.track);
+  UIImage *img = FullArt(self.track);
   if (img) m[MPMediaItemPropertyArtwork] = [[MPMediaItemArtwork alloc] initWithBoundsSize:img.size requestHandler:^UIImage *(CGSize z) { return img; }];
   [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = m;
 }
@@ -137,7 +191,7 @@ static UIVisualEffectView *Frost(CGRect f) {
 }
 static UIImageView *Cover(CGRect f) {
   UIImageView *v = [[UIImageView alloc] initWithFrame:f];
-  v.backgroundColor = [UIColor colorWithWhite:.9 alpha:1]; v.contentMode = UIViewContentModeScaleAspectFill; v.clipsToBounds = YES; v.layer.cornerRadius = 5;
+  v.backgroundColor = [UIColor colorWithWhite:.9 alpha:1]; v.contentMode = UIViewContentModeScaleAspectFill; v.clipsToBounds = YES; v.layer.cornerRadius = 5; v.layer.shouldRasterize = YES; v.layer.rasterizationScale = 2;
   return v;
 }
 static UIButton *Button(UIView *in, NSString *s, CGFloat size, CGRect f, id target, SEL a) {
@@ -153,6 +207,8 @@ static UIImage *Fit(UIImage *i, CGFloat side) {
   UIImage *o = UIGraphicsGetImageFromCurrentImageContext(); UIGraphicsEndImageContext(); return o;
 }
 static UIImage *Collage(NSArray *tracks) {
+  NSString *ck = [[[tracks subarrayWithRange:NSMakeRange(0, MIN(tracks.count, 8))] valueForKeyPath:@"url.absoluteString"] componentsJoinedByString:@","];
+  UIImage *hit = [Images() objectForKey:ck]; if (hit) return hit;
   NSMutableArray *a = [NSMutableArray array]; NSMutableSet *seen = [NSMutableSet set];
   for (NSDictionary *t in tracks) {
     if (a.count == 4) break;
@@ -162,7 +218,13 @@ static UIImage *Collage(NSArray *tracks) {
   if (a.count < 4) return a.firstObject;
   UIGraphicsBeginImageContextWithOptions(CGSizeMake(300,300), YES, 1);
   for (int i = 0; i < 4; i++) [a[i] drawInRect:CGRectMake((i%2)*150, (i/2)*150, 150, 150)];
-  UIImage *o = UIGraphicsGetImageFromCurrentImageContext(); UIGraphicsEndImageContext(); return o;
+  UIImage *o = UIGraphicsGetImageFromCurrentImageContext(); UIGraphicsEndImageContext(); [Images() setObject:o forKey:ck]; return o;
+}
+static UIImage *Row(NSDictionary *t) {
+  NSString *ck = [@"row" stringByAppendingString:ThumbPath(t)];
+  UIImage *i = [Images() objectForKey:ck];
+  if (!i) { i = Fit(Art(t), 48); [Images() setObject:i forKey:ck]; }
+  return i;
 }
 
 // Bottom card like the stock action sheet. Each item: @[title, icon, block].
@@ -275,7 +337,7 @@ static NSArray *ParseLyrics(NSString *text) {
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   Player *p = [Player shared]; NSDictionary *x = p.queue[p.index+i.row];
   UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-  c.imageView.image = Fit(Art(x), 44); c.textLabel.text = x[@"title"]; c.detailTextLabel.text = x[@"artist"]; return c;
+  c.imageView.image = Row(x); c.textLabel.text = x[@"title"]; c.detailTextLabel.text = x[@"artist"]; return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i { Player *p = [Player shared]; [p play:p.queue at:p.index+i.row]; [t reloadData]; }
 @end
@@ -289,13 +351,13 @@ static void Enqueue(NSArray *tracks, BOOL next) {
 
 @interface NowVC : UIViewController <UIGestureRecognizerDelegate>
 @end
-@implementation NowVC { UIImageView *back, *art; UILabel *title, *artist; UISlider *bar; NSTimer *timer; UIButton *play; }
+@implementation NowVC { UIImageView *back, *art; UILabel *title, *artist; UISlider *bar; NSTimer *timer; UIButton *play; NSDictionary *shown; }
 - (void)viewDidLoad {
   [super viewDidLoad];
   CGRect r = UIScreen.mainScreen.bounds; CGFloat w = r.size.width;
   self.view.backgroundColor = [UIColor whiteColor];
   back = [[UIImageView alloc] initWithFrame:r]; back.contentMode = UIViewContentModeScaleAspectFill; [self.view addSubview:back];
-  [self.view addSubview:Frost(r)];
+  UIView *wash = [[UIView alloc] initWithFrame:r]; wash.backgroundColor = [UIColor colorWithWhite:1 alpha:.75]; [self.view addSubview:wash];
   UIView *grab = [[UIView alloc] initWithFrame:CGRectMake(w/2-20, 28, 40, 5)]; grab.backgroundColor = [UIColor grayColor]; grab.layer.cornerRadius = 2.5; [self.view addSubview:grab];
   UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]; pan.delegate = self; [self.view addGestureRecognizer:pan];
   art = Cover(CGRectMake(40, 52, w-80, w-80)); [self.view addSubview:art];
@@ -319,7 +381,7 @@ static void Enqueue(NSArray *tracks, BOOL next) {
 - (void)update {
   Player *p = [Player shared];
   title.text = p.track[@"title"] ?: @"Not Playing"; artist.text = p.track[@"artist"];
-  art.image = back.image = Art(p.track);
+  if (![shown isEqual:p.track]) { shown = p.track; art.image = FullArt(p.track); back.image = art.image ? Fit(art.image, 12) : nil; }
   [play setImage:Icon(p.av.rate > 0 ? @"pause" : @"play", 40) forState:UIControlStateNormal];
   if (!bar.tracking) { bar.maximumValue = [p.track[@"duration"] floatValue]; bar.value = CMTimeGetSeconds(p.av.currentTime); }
 }
@@ -335,7 +397,7 @@ static void Enqueue(NSArray *tracks, BOOL next) {
 - (void)sleep { [Player shared].sleepAt = [NSDate dateWithTimeIntervalSinceNow:1800]; }
 - (void)lyrics {
   NSDictionary *t = [Player shared].track; NSURL *u = t[@"url"];
-  NSString *s = t[@"lyrics"] ?: ((MPMediaItem *)t[@"item"]).lyrics;
+  NSString *s = u.isFileURL ? TrackFromFile(u.path)[@"lyrics"] : nil;
   if (!s.length && u) s = [AVURLAsset assetWithURL:u].lyrics;
   if (!s.length && u.isFileURL) s = [NSString stringWithContentsOfFile:[u.path.stringByDeletingPathExtension stringByAppendingPathExtension:@"lrc"] encoding:NSUTF8StringEncoding error:nil];
   LyricsVC *v = [LyricsVC new]; v.lines = ParseLyrics(s.length ? s : @"No lyrics in this file.");
@@ -361,7 +423,7 @@ static void Enqueue(NSArray *tracks, BOOL next) {
   [NSTimer scheduledTimerWithTimeInterval:.5 target:self selector:@selector(update) userInfo:nil repeats:YES];
   return self;
 }
-- (void)update { NSDictionary *t = [Player shared].track; label.text = t[@"title"] ?: @"Not Playing"; art.image = Art(t); [play setImage:Icon([Player shared].av.rate > 0 ? @"pause" : @"play", 26) forState:UIControlStateNormal]; }
+- (void)update { NSDictionary *t = [Player shared].track; if (![label.text isEqual:t[@"title"] ?: @"Not Playing"] || !art.image) { label.text = t[@"title"] ?: @"Not Playing"; art.image = Art(t); } [play setImage:Icon([Player shared].av.rate > 0 ? @"pause" : @"play", 26) forState:UIControlStateNormal]; }
 - (void)open { NowVC *n = [NowVC new]; n.modalPresentationStyle = UIModalPresentationOverFullScreen; [host presentViewController:n animated:YES completion:nil]; }
 @end
 
@@ -386,7 +448,7 @@ static NSArray *Names(NSString *key) {
 @property (copy) NSArray *(^source)(NSString *query);
 @property BOOL search, header, album;
 @end
-@implementation SongsVC { NSArray *rows; NSString *query; }
+@implementation SongsVC { NSArray *rows; NSString *query; BOOL built; }
 - (void)viewDidLoad {
   [super viewDidLoad];
   if (self.search) { UISearchBar *s = [UISearchBar new]; s.delegate = self; s.placeholder = @"Your Library"; self.navigationItem.titleView = s; }
@@ -400,20 +462,32 @@ static NSArray *Names(NSString *key) {
 - (void)searchBar:(UISearchBar *)b textDidChange:(NSString *)s { query = s; [self reload]; }
 - (void)searchBarSearchButtonClicked:(UISearchBar *)b { [b resignFirstResponder]; }
 - (void)reload {
-  rows = self.source(query ?: @"");
-  self.tableView.tableHeaderView = self.header ? [self top] : nil;
+  NSArray *now = self.source(query ?: @"");
+  if (built && [now isEqual:rows]) return;
+  built = YES; rows = now;
+  self.tableView.tableHeaderView = self.search ? nil : [self top];
   self.tableView.tableFooterView = self.album ? [self others] : [[UIView alloc] initWithFrame:CGRectMake(0,0,1,56)];
   [self.tableView reloadData];
 }
 - (UIView *)top {
-  UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0,0,320,152)];
-  UIImageView *c = Cover(CGRectMake(14,10,132,132)); c.image = Collage(rows); [v addSubview:c];
-  UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(160,12,148,52)]; l.text = self.title; l.numberOfLines = 2; l.font = [UIFont boldSystemFontOfSize:19]; [v addSubview:l];
-  if (self.album) { UILabel *a = [[UILabel alloc] initWithFrame:CGRectMake(160,66,148,22)]; a.text = rows.firstObject[@"artist"]; a.textColor = self.view.tintColor; [v addSubview:a]; }
-  UIButton *more = Button(v, @"•••", 16, CGRectMake(266,104,38,38), self, @selector(more));
-  more.backgroundColor = self.view.tintColor; more.tintColor = [UIColor whiteColor]; more.layer.cornerRadius = 19;
+  CGFloat y = self.header ? 152 : 8;
+  UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0,0,320,y+46)];
+  if (self.header) {
+    UIImageView *c = Cover(CGRectMake(14,10,132,132)); c.image = Collage(rows); [v addSubview:c];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(160,12,148,52)]; l.text = self.title; l.numberOfLines = 2; l.font = [UIFont boldSystemFontOfSize:19]; [v addSubview:l];
+    if (self.album) { UILabel *a = [[UILabel alloc] initWithFrame:CGRectMake(160,66,148,22)]; a.text = rows.firstObject[@"artist"]; a.textColor = self.view.tintColor; [v addSubview:a]; }
+    UIButton *more = Button(v, @"•••", 13, CGRectMake(276,112,30,30), self, @selector(more));
+    more.backgroundColor = self.view.tintColor; more.tintColor = [UIColor whiteColor]; more.layer.cornerRadius = 15;
+  }
+  NSArray *b = @[@[@"Play", @"play", NSStringFromSelector(@selector(playAll))], @[@"Shuffle", @"shuffle", NSStringFromSelector(@selector(shuffleAll))]];
+  for (int i = 0; i < 2; i++) {
+    UIButton *x = Button(v, b[i][0], 15, CGRectMake(14+i*150, y, 142, 34), self, NSSelectorFromString(b[i][2]));
+    [x setImage:Icon(b[i][1], 18) forState:UIControlStateNormal];
+    x.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 0); x.backgroundColor = [UIColor colorWithWhite:.94 alpha:1]; x.layer.cornerRadius = 8;
+  }
   return v;
 }
+- (void)playAll { [Player shared].shuffle = NO; if (rows.count) [[Player shared] play:rows at:0]; }
 - (UIView *)others {
   NSString *artist = rows.firstObject[@"artist"];
   NSMutableArray *names = [[[NSSet setWithArray:[[Library filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"artist == %@", artist ?: @""]] valueForKey:@"album"]] allObjects] mutableCopy];
@@ -438,13 +512,13 @@ static NSArray *Names(NSString *key) {
   v.source = ^(NSString *q) { return [Library filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"album == %@", n]]; };
   [self.navigationController pushViewController:v animated:YES];
 }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return rows.count ? rows.count + 1 : 0; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return rows.count; }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i { return 60; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
-  UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-  if (!i.row) { c.imageView.image = Icon(@"shuffle", 48); c.imageView.tintColor = [UIColor grayColor]; c.textLabel.text = @"Shuffle All"; return c; }
-  NSDictionary *x = rows[i.row-1];
-  c.imageView.image = Fit(Art(x), 48); c.textLabel.text = x[@"title"]; c.detailTextLabel.text = x[@"artist"]; c.detailTextLabel.textColor = [UIColor grayColor];
+  UITableViewCell *c = [t dequeueReusableCellWithIdentifier:@"s"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"s"];
+  NSDictionary *x = rows[i.row];
+  c.contentView.transform = CGAffineTransformIdentity;
+  c.imageView.image = Row(x); c.textLabel.text = x[@"title"]; c.detailTextLabel.text = x[@"artist"]; c.detailTextLabel.textColor = [UIColor grayColor];
   return c;
 }
 - (void)shuffleAll {
@@ -454,13 +528,13 @@ static NSArray *Names(NSString *key) {
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
   [t deselectRowAtIndexPath:i animated:YES];
-  if (i.row) [[Player shared] play:rows at:i.row-1]; else [self shuffleAll];
+  [[Player shared] play:rows at:i.row];
 }
 - (void)swiped:(UISwipeGestureRecognizer *)g {
   NSIndexPath *i = [self.tableView indexPathForRowAtPoint:[g locationInView:self.tableView]];
-  if (!i.row) return;
+  if (!i) return;
   BOOL next = g.direction == UISwipeGestureRecognizerDirectionRight;
-  Enqueue(@[rows[i.row-1]], next);
+  Enqueue(@[rows[i.row]], next);
   UITableViewCell *c = [self.tableView cellForRowAtIndexPath:i];
   c.detailTextLabel.text = next ? @"Playing next" : @"Added to queue"; c.detailTextLabel.textColor = self.view.tintColor;
   [UIView animateWithDuration:.2 animations:^{ c.contentView.transform = CGAffineTransformMakeTranslation(next ? 50 : -50, 0); } completion:^(BOOL f) {
@@ -492,7 +566,7 @@ static NSArray *Names(NSString *key) {
 - (void)more { [self card:self.title tracks:rows]; }
 - (void)hold:(UILongPressGestureRecognizer *)g {
   NSIndexPath *i = [self.tableView indexPathForRowAtPoint:[g locationInView:self.tableView]];
-  if (g.state == UIGestureRecognizerStateBegan && i.row) [self card:rows[i.row-1][@"title"] tracks:@[rows[i.row-1]]];
+  if (g.state == UIGestureRecognizerStateBegan && i) [self card:rows[i.row][@"title"] tracks:@[rows[i.row]]];
 }
 @end
 static SongsVC *Songs(NSString *title, NSArray *(^source)(NSString *)) { SongsVC *v = [SongsVC new]; v.title = title; v.source = source; v.header = ![@[@"Songs", @"Search", @"Recently Added"] containsObject:title]; return v; }
@@ -526,8 +600,9 @@ static SongsVC *Group(NSString *key, NSString *value) {
 @interface MenuVC : UITableViewController
 @property NSString *kind;
 @end
-@implementation MenuVC { NSArray *rows; NSMutableArray *taps; }
+@implementation MenuVC { NSArray *rows; NSMutableArray *taps; NSString *stamp; }
 - (void)viewDidLoad { [super viewDidLoad]; [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:@"lib" object:nil]; }
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i { return [self.kind isEqual:@"Playlists"] ? 68 : 44; }
 - (void)tile:(UIButton *)b { Push(self, taps[b.tag]); }
 - (CGFloat)section:(NSString *)title items:(NSArray *)items in:(UIView *)box y:(CGFloat)y {
   UILabel *h = [[UILabel alloc] initWithFrame:CGRectMake(14, y+16, 290, 30)]; h.text = title; h.font = [UIFont boldSystemFontOfSize:22]; [box addSubview:h];
@@ -546,6 +621,9 @@ static SongsVC *Group(NSString *key, NSString *value) {
   if ([self.kind isEqual:@"Artists"]) rows = Names(@"artist");
   else if ([self.kind isEqual:@"Playlists"]) rows = [Playlists().allKeys sortedArrayUsingSelector:@selector(compare:)];
   else rows = @[@"Playlists", @"Loved", @"Artists", @"Albums", @"Songs"];
+  NSString *now = [NSString stringWithFormat:@"%p %@", Library, Playlists()];
+  if ([now isEqual:stamp]) return;
+  stamp = now;
   [self.tableView reloadData];
   if (self.kind) return;
   taps = [NSMutableArray array];
@@ -573,6 +651,7 @@ static SongsVC *Group(NSString *key, NSString *value) {
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
   c.textLabel.text = rows[i.row]; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+  if ([self.kind isEqual:@"Playlists"]) c.imageView.image = Fit(Collage(Tracks(Playlists()[rows[i.row]])), 56);
   if (!self.kind) { c.textLabel.font = [UIFont systemFontOfSize:21]; c.textLabel.textColor = t.tintColor; }
   return c;
 }
@@ -620,8 +699,8 @@ static SongsVC *Group(NSString *key, NSString *value) {
 @interface SettingsVC : UITableViewController
 @end
 @implementation SettingsVC
-- (NSArray *)items { return @[@"Add music folder", @"Last.fm API key and secret", @"Last.fm login", @"ListenBrainz token", @"Remove all folders", @"Rescan library"]; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 6; }
+- (NSArray *)items { return @[@"Add music folder", @"Last.fm API key and secret", @"Last.fm login", @"ListenBrainz token", @"Remove all folders", @"Rescan library", @"Force rescan (rebuild cache)"]; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 7; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
   c.textLabel.text = [self items][i.row]; return c;
@@ -629,7 +708,7 @@ static SongsVC *Group(NSString *key, NSString *value) {
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
   [t deselectRowAtIndexPath:i animated:YES];
   if (i.row == 0) { FolderVC *v = [FolderVC new]; v.path = @"/var/mobile"; [self.navigationController pushViewController:v animated:YES]; return; }
-  if (i.row >= 4) { if (i.row == 4) [D removeObjectForKey:@"folders"]; LoadLibrary(); return; }
+  if (i.row >= 4) { if (i.row == 4) [D removeObjectForKey:@"folders"]; Scan(i.row == 6); return; }
   UIAlertController *a = [UIAlertController alertControllerWithTitle:[self items][i.row] message:nil preferredStyle:UIAlertControllerStyleAlert];
   NSArray *hints = i.row == 1 ? @[@"API key", @"Shared secret"] : i.row == 2 ? @[@"Username", @"Password"] : @[@"User token"];
   for (NSString *h in hints) [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = h; f.secureTextEntry = [h isEqual:@"Password"]; f.autocorrectionType = UITextAutocorrectionTypeNo; f.autocapitalizationType = UITextAutocapitalizationTypeNone; }];
