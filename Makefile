@@ -1,0 +1,23 @@
+TARGET := iphone:clang:10.3:10.0
+ARCHS = armv7
+GO_EASY_ON_ME = 1
+INSTALL_TARGET_PROCESSES = Tunes
+include $(THEOS)/makefiles/common.mk
+APPLICATION_NAME = Tunes
+OPUS = deps/opus
+-include $(OPUS)/celt_sources.mk
+-include $(OPUS)/silk_sources.mk
+-include $(OPUS)/opus_sources.mk
+Tunes_FILES = main.m Audio.m Scrobbler.m deps/ogg/src/bitwise.c deps/ogg/src/framing.c
+Tunes_FILES += $(addprefix $(OPUS)/,$(CELT_SOURCES) $(SILK_SOURCES) $(SILK_SOURCES_FLOAT) $(OPUS_SOURCES) $(OPUS_SOURCES_FLOAT))
+Tunes_FILES += $(addprefix deps/opusfile/src/,info.c internal.c opusfile.c stream.c)
+Tunes_FRAMEWORKS = UIKit AVFoundation MediaPlayer CoreMedia
+# This SDK omits some armv7 system symbols; the iPhone supplies them at launch.
+Tunes_LDFLAGS = -Wl,-U,___divdi3 -Wl,-U,___divsi3 -Wl,-U,___fixunsdfdi -Wl,-U,___fixunssfdi -Wl,-U,___floatdidf -Wl,-U,___floatdisf -Wl,-U,___floatundidf -Wl,-U,___modsi3 -Wl,-U,___udivdi3 -Wl,-U,___udivsi3 -Wl,-U,_objc_msgSend_stret 
+Tunes_CFLAGS = -DOPUS_BUILD -DUSE_ALLOCA -DHAVE_LRINTF -Ideps -Ideps/ogg/include -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/float -Ideps/opusfile/include
+main.m_CFLAGS = -fobjc-arc
+Audio.m_CFLAGS = -fobjc-arc
+Scrobbler.m_CFLAGS = -fobjc-arc
+include $(THEOS_MAKE_PATH)/application.mk
+after-install::
+	install.exec "uicache"

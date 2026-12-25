@@ -1,0 +1,8 @@
+Package: com.example.tunes
+Name: Tunes
+Version: 0.1
+Architecture: iphoneos-arm
+Description: Simple music player with scrobbling
+Maintainer: me
+Author: me
+Section: Multimedia
