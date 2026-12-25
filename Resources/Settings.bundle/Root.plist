@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>PreferenceSpecifiers</key><array><dict>
+<key>Type</key><string>PSGroupSpecifier</string>
+<key>FooterText</key><string>Music player. Choose folders and accounts inside the app.</string>
+</dict></array>
+</dict></plist>

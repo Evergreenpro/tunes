@@ -1219,8 +1219,8 @@ static void Open(UIViewController *from, NSString *n) {
 @interface SettingsVC : UITableViewController
 @end
 @implementation SettingsVC
-- (NSArray *)items { return @[@"Add music folder", @"Last.fm API key and secret", @"Last.fm login", @"ListenBrainz", @"Remove all folders", @"Rescan library", @"Force rescan (rebuild cache)", @"Accent color", @"Dark theme"]; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 9; }
+- (NSArray *)items { return @[@"Add music folder", @"Last.fm API key and secret", @"Last.fm login", @"ListenBrainz", @"Remove all folders", @"Rescan library", @"Force rescan (rebuild cache)", @"Accent color", @"Dark theme", @"Media library access"]; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 10; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
   c.textLabel.text = [self items][i.row]; return c;
@@ -1228,6 +1228,15 @@ static void Open(UIViewController *from, NSString *n) {
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
   [t deselectRowAtIndexPath:i animated:YES];
   if (i.row == 0) { FolderVC *v = [FolderVC new]; v.path = @"/var/mobile"; [self.navigationController pushViewController:v animated:YES]; return; }
+  if (i.row == 9) {
+    [MPMediaLibrary requestAuthorization:^(MPMediaLibraryAuthorizationStatus st) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (st == MPMediaLibraryAuthorizationStatusAuthorized) { Toast(@"Access allowed. Scanning…"); Scan(NO); }
+        else [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+      });
+    }];
+    return;
+  }
   if (i.row == 3) { Push(self, [LBVC new]); return; }
   if (i.row == 8) { [D setBool:!Dark() forKey:@"dark"]; [(id)[UIApplication sharedApplication].delegate performSelector:@selector(build)]; return; }
   if (i.row == 7) {
@@ -1287,7 +1296,14 @@ static void Open(UIViewController *from, NSString *n) {
   static Mini *mini; mini = [[Mini alloc] initIn:tc];
 }
 - (void)upload { FlushScrobbles(); }
-- (void)applicationDidBecomeActive:(UIApplication *)a { FlushScrobbles(); }
+- (void)applicationDidBecomeActive:(UIApplication *)a {
+  FlushScrobbles();
+  // Ask once the app is on screen, and rescan after access is switched on.
+  static BOOL scanned;
+  if (!scanned) [MPMediaLibrary requestAuthorization:^(MPMediaLibraryAuthorizationStatus st) {
+    if (st == MPMediaLibraryAuthorizationStatusAuthorized) { scanned = YES; LoadLibrary(); }
+  }];
+}
 - (UIInterfaceOrientationMask)application:(UIApplication *)a supportedInterfaceOrientationsForWindow:(UIWindow *)w { return CanRotate ? UIInterfaceOrientationMaskAllButUpsideDown : UIInterfaceOrientationMaskPortrait; }
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)o {
   [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:nil];
