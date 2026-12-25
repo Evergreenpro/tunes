@@ -9,7 +9,7 @@ static void AddTag(NSMutableDictionary *t, const char *c, NSUInteger n) {
   NSRange r = [s rangeOfString:@"="];
   if (!s || r.location == NSNotFound) return;
   NSString *k = [s substringToIndex:r.location].lowercaseString;
-  if ([@[@"title", @"artist", @"album"] containsObject:k]) t[k] = [s substringFromIndex:r.location + 1];
+  if ([@[@"title", @"artist", @"album", @"lyrics", @"unsyncedlyrics"] containsObject:k]) t[[k isEqual:@"unsyncedlyrics"] ? @"lyrics" : k] = [s substringFromIndex:r.location + 1];
 }
 static void FlacMeta(void *u, drflac_metadata *m) {
   if (m->type != DRFLAC_METADATA_BLOCK_TYPE_VORBIS_COMMENT) return;
