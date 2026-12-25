@@ -557,33 +557,33 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   CGRect r = UIScreen.mainScreen.bounds; CGFloat w = r.size.width, h = r.size.height;
   self.view.backgroundColor = [UIColor darkGrayColor]; self.view.tintColor = [UIColor whiteColor];
   grad = [CAGradientLayer layer]; grad.frame = r; [self.view.layer addSublayer:grad];
-  UIView *grab = [[UIView alloc] initWithFrame:CGRectMake(w/2-18, 32, 36, 5)]; grab.backgroundColor = [UIColor colorWithWhite:1 alpha:.5]; grab.layer.cornerRadius = 2.5; [self.view addSubview:grab];
-  art = Cover(CGRectMake((w-196)/2, 48, 196, 196)); [self.view addSubview:art];
+  UIView *grab = [[UIView alloc] initWithFrame:CGRectMake(w/2-18, 30, 36, 5)]; grab.backgroundColor = [UIColor colorWithWhite:1 alpha:.5]; grab.layer.cornerRadius = 2.5; [self.view addSubview:grab];
+  art = Cover(CGRectMake((w-274)/2, 44, 274, 274)); [self.view addSubview:art];
   thumb = Cover(CGRectMake(20, 46, 48, 48)); [self.view addSubview:thumb];
   head = [self label:CGRectMake(78, 46, w-98, 48) size:15 alpha:1]; head.numberOfLines = 2;
-  CGFloat y = h - 244;
-  title = [self label:CGRectMake(20, y-62, w-120, 22) size:17 alpha:1]; title.font = [UIFont boldSystemFontOfSize:17];
-  artist = [self label:CGRectMake(20, y-41, w-120, 20) size:15 alpha:.7];
+  CGFloat y = h - 178;
+  title = [self label:CGRectMake(20, y-62, w-120, 22) size:16 alpha:1]; title.font = [UIFont boldSystemFontOfSize:16];
+  artist = [self label:CGRectMake(20, y-41, w-120, 20) size:13 alpha:.7];
   clip = [[UIView alloc] initWithFrame:CGRectMake(20, y-20, w-58, 20)]; clip.clipsToBounds = YES; [self.view addSubview:clip];
-  line = [self label:clip.bounds size:14 alpha:.9]; [clip addSubview:line];
+  line = [self label:clip.bounds size:13 alpha:.9]; [clip addSubview:line];
   chev = [self label:CGRectMake(w-32, y-21, 14, 20) size:17 alpha:.6]; chev.text = @"›";
   star = [self icon:@"heart2" size:22 x:w-72 y:y-40 action:@selector(love)];
   dots = [self icon:@"more" size:22 x:w-30 y:y-40 action:@selector(more)];
   bar = [[UISlider alloc] initWithFrame:CGRectMake(18, y+2, w-36, 24)]; bar.minimumTrackTintColor = [UIColor whiteColor]; bar.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:.25];
   UIGraphicsBeginImageContextWithOptions(CGSizeMake(9, 9), NO, 0); [[UIColor whiteColor] setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0,0,9,9)] fill];
   UIImage *dot = UIGraphicsGetImageFromCurrentImageContext(); UIGraphicsEndImageContext(); [bar setThumbImage:dot forState:UIControlStateNormal]; [bar addTarget:self action:@selector(seek) forControlEvents:UIControlEventValueChanged]; [self.view addSubview:bar];
-  gone = [self label:CGRectMake(20, y+25, 60, 16) size:11 alpha:.7];
-  left = [self label:CGRectMake(w-80, y+25, 60, 16) size:11 alpha:.7]; left.textAlignment = NSTextAlignmentRight;
-  [self icon:@"prev" size:34 x:w*.22 y:y+72 action:@selector(prev)];
-  play = [self icon:@"play" size:42 x:w*.5 y:y+72 action:@selector(toggle)];
-  [self icon:@"next" size:34 x:w*.78 y:y+72 action:@selector(next)];
-  for (int i = 0; i < 2; i++) { UIImageView *v = [[UIImageView alloc] initWithImage:Icon(i ? @"vol1" : @"vol0", 14)]; v.center = CGPointMake(i ? w-24 : 24, y+128); [self.view addSubview:v]; }
-  MPVolumeView *vol = [[MPVolumeView alloc] initWithFrame:CGRectMake(42, y+118, w-84, 22)]; vol.showsRouteButton = NO; [vol setVolumeThumbImage:dot forState:UIControlStateNormal]; [self.view addSubview:vol];
-  shuf = [self icon:@"shuffle" size:20 x:w*.12 y:y+178 action:@selector(shuf)];
-  lyr = [self icon:@"lyrics" size:22 x:w*.31 y:y+178 action:@selector(lyrics)];
-  MPVolumeView *air = [[MPVolumeView alloc] initWithFrame:CGRectMake(w/2-18, y+162, 36, 36)]; air.showsVolumeSlider = NO; air.tintColor = [UIColor whiteColor]; [self.view addSubview:air];
-  que = [self icon:@"queue" size:22 x:w*.69 y:y+178 action:@selector(queue)];
-  rep = [self icon:@"repeat" size:20 x:w*.88 y:y+178 action:@selector(again)];
+  gone = [self label:CGRectMake(20, y+22, 60, 14) size:11 alpha:.7];
+  left = [self label:CGRectMake(w-80, y+22, 60, 14) size:11 alpha:.7]; left.textAlignment = NSTextAlignmentRight;
+  [self icon:@"prev" size:28 x:w*.22 y:y+56 action:@selector(prev)];
+  play = [self icon:@"play" size:34 x:w*.5 y:y+56 action:@selector(toggle)];
+  [self icon:@"next" size:28 x:w*.78 y:y+56 action:@selector(next)];
+  for (int i = 0; i < 2; i++) { UIImageView *v = [[UIImageView alloc] initWithImage:Icon(i ? @"vol1" : @"vol0", 14)]; v.center = CGPointMake(i ? w-24 : 24, y+102); [self.view addSubview:v]; }
+  MPVolumeView *vol = [[MPVolumeView alloc] initWithFrame:CGRectMake(42, y+92, w-84, 22)]; vol.showsRouteButton = NO; [vol setVolumeThumbImage:dot forState:UIControlStateNormal]; [self.view addSubview:vol];
+  shuf = [self icon:@"shuffle" size:18 x:w*.12 y:y+156 action:@selector(shuf)];
+  lyr = [self icon:@"lyrics" size:19 x:w*.31 y:y+156 action:@selector(lyrics)];
+  MPVolumeView *air = [[MPVolumeView alloc] initWithFrame:CGRectMake(w/2-18, y+138, 36, 36)]; air.showsVolumeSlider = NO; air.tintColor = [UIColor whiteColor]; [self.view addSubview:air];
+  que = [self icon:@"queue" size:19 x:w*.69 y:y+156 action:@selector(queue)];
+  rep = [self icon:@"repeat" size:18 x:w*.88 y:y+156 action:@selector(again)];
   for (UIButton *b in @[shuf, lyr, que, rep]) { b.bounds = CGRectMake(0, 0, 38, 38); b.layer.cornerRadius = 19; }
   UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]; pan.delegate = self; [self.view addGestureRecognizer:pan];
   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(update) name:@"track" object:nil];
@@ -644,16 +644,16 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
     if (over > 0) [UIView animateWithDuration:over/45 delay:.8 options:UIViewAnimationOptionCurveLinear animations:^{ line.transform = CGAffineTransformMakeTranslation(-over, 0); } completion:nil];
   }
   chev.hidden = !now.length || panel != nil;
-  [play setImage:Icon(p.track && !p.paused ? @"pause" : @"play", 42) forState:UIControlStateNormal];
+  [play setImage:Icon(p.track && !p.paused ? @"pause" : @"play", 34) forState:UIControlStateNormal];
   BOOL saved = [[D arrayForKey:@"loved"] containsObject:Id(t) ?: @""];
   for (NSArray *ids in Playlists().allValues) if (Id(t) && [ids containsObject:Id(t)]) saved = YES;
   [star setImage:Icon(saved ? @"heartfill" : @"heart2", 22) forState:UIControlStateNormal];
-  CGAffineTransform want = p.track && !p.paused ? CGAffineTransformIdentity : CGAffineTransformMakeScale(.72, .72);
+  CGAffineTransform want = p.track && !p.paused ? CGAffineTransformIdentity : CGAffineTransformMakeScale(.8, .8);
   if (!CGAffineTransformEqualToTransform(art.transform, want)) [UIView animateWithDuration:.3 animations:^{ art.transform = want; }];
   art.hidden = title.hidden = artist.hidden = clip.hidden = star.hidden = dots.hidden = panel != nil;
   thumb.hidden = head.hidden = panel == nil;
   BOOL ly = [panel isKindOfClass:[LyricsVC class]];
-  [lyr setImage:Icon(ly ? @"lyricsfill" : @"lyrics", 22) forState:UIControlStateNormal];
+  [lyr setImage:Icon(ly ? @"lyricsfill" : @"lyrics", 19) forState:UIControlStateNormal];
   NSArray *states = @[@[shuf, @(p.shuffle)], @[lyr, @(ly)], @[que, @([panel isKindOfClass:[QueueVC class]])], @[rep, @(p.again)]];
   for (NSArray *x in states) ((UIButton *)x[0]).backgroundColor = [x[1] boolValue] ? [UIColor colorWithWhite:1 alpha:.18] : [UIColor clearColor];
 }
@@ -662,7 +662,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   BOOL same = [panel isKindOfClass:[v class]]; [self closePanel];
   if (!same) {
     panel = v; [self addChildViewController:v];
-    v.view.frame = CGRectMake(0, top, self.view.bounds.size.width, self.view.bounds.size.height-250-top);
+    v.view.frame = CGRectMake(0, top, self.view.bounds.size.width, self.view.bounds.size.height-182-top);
     v.view.alpha = 0; [self.view addSubview:v.view]; [v didMoveToParentViewController:self];
     [UIView animateWithDuration:.25 animations:^{ v.view.alpha = 1; }];
   }
@@ -715,7 +715,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   if (g.state == UIGestureRecognizerStateBegan) sideways = !panel && fabs(v.x) > fabs(v.y) && CGRectContainsPoint(art.frame, [g locationInView:self.view]);
   CGFloat y = MAX(0, m.y);
   if (sideways) {
-    CGAffineTransform rest = [Player shared].paused ? CGAffineTransformMakeScale(.72, .72) : CGAffineTransformIdentity;
+    CGAffineTransform rest = [Player shared].paused ? CGAffineTransformMakeScale(.8, .8) : CGAffineTransformIdentity;
     if (g.state == UIGestureRecognizerStateChanged) art.transform = CGAffineTransformConcat(rest, CGAffineTransformMakeTranslation(m.x, 0));
     else if (g.state >= UIGestureRecognizerStateEnded) {
       if (g.state == UIGestureRecognizerStateEnded && (m.x < -60 || v.x < -600)) { art.transform = rest; [[Player shared] next]; }
@@ -1231,8 +1231,15 @@ static void Open(UIViewController *from, NSString *n) {
   if (i.row == 9) {
     [MPMediaLibrary requestAuthorization:^(MPMediaLibraryAuthorizationStatus st) {
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (st == MPMediaLibraryAuthorizationStatusAuthorized) { Toast(@"Access allowed. Scanning…"); Scan(NO); }
-        else [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+        NSArray *items = [MPMediaQuery songsQuery].items;
+        NSUInteger locked = 0; for (MPMediaItem *m in items) if (!m.assetURL || m.hasProtectedAsset) locked++;
+        NSString *state = @[@"Not asked", @"Denied", @"Restricted", @"Allowed"][MIN(MAX((NSInteger)st, 0), 3)];
+        NSString *info = [NSString stringWithFormat:@"ID: %@\nAccess: %@\nSongs from iOS: %lu\nUnplayable (DRM or cloud): %lu\nApp: %@", [NSBundle mainBundle].bundleIdentifier, state, (unsigned long)items.count, (unsigned long)locked, [NSBundle mainBundle].bundlePath];
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Media library" message:info preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"Open Settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil]; }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+        Scan(NO);
       });
     }];
     return;
