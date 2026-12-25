@@ -545,7 +545,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
 
 @interface NowVC : UIViewController <UIGestureRecognizerDelegate>
 @end
-@implementation NowVC { UIImageView *back, *art, *thumb; UILabel *title, *artist, *line, *gone, *left, *head; CAGradientLayer *grad; UISlider *bar; NSTimer *timer; UIButton *play, *star, *lyr, *que, *shuf, *rep; NSDictionary *shown; NSArray *lines; UITableViewController *panel; BOOL sideways; UIButton *dots; UIView *clip, *wide; UILabel *chev; }
+@implementation NowVC { UIImageView *back, *art, *thumb; UILabel *title, *artist, *line, *gone, *left, *head; CAGradientLayer *grad; UISlider *bar; NSTimer *timer; UIButton *play, *star, *lyr, *que, *shuf, *rep; NSDictionary *shown; NSArray *lines; UITableViewController *panel; BOOL sideways; UIButton *dots; UIView *clip, *landView; UILabel *chev; }
 - (UILabel *)label:(CGRect)f size:(CGFloat)z alpha:(CGFloat)a {
   UILabel *l = [[UILabel alloc] initWithFrame:f]; l.font = [UIFont systemFontOfSize:z]; l.textColor = [UIColor colorWithWhite:1 alpha:a]; [self.view addSubview:l]; return l;
 }
@@ -627,7 +627,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
         if (shown != t) return;
         art.image = thumb.image = big; [self colour:big]; lines = parsed;
         if ([panel isKindOfClass:[LyricsVC class]]) { [self closePanel]; [self lyrics]; }
-        if (wide) [self landscape:wide.bounds.size];
+        if (landView) [self landscape:landView.bounds.size];
       });
     });
     [panel.tableView reloadData];
@@ -680,27 +680,27 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
 // Landscape: drifting blurred cover, art on the left, synced lyrics on the right.
 - (void)landscape:(CGSize)z {
   for (UIViewController *c in self.childViewControllers.copy) if (c != panel) { [c.view removeFromSuperview]; [c removeFromParentViewController]; }
-  [wide removeFromSuperview]; wide = nil;
+  [landView removeFromSuperview]; landView = nil;
   if (z.width < z.height) return;
-  wide = [[UIView alloc] initWithFrame:CGRectMake(0, 0, z.width, z.height)]; wide.clipsToBounds = YES; wide.backgroundColor = [UIColor blackColor]; [self.view addSubview:wide];
-  UIImageView *bg = [[UIImageView alloc] initWithFrame:CGRectInset(wide.bounds, -60, -140)]; bg.image = art.image ? Fit(art.image, 8) : nil; bg.alpha = .7; [wide addSubview:bg];
+  landView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, z.width, z.height)]; landView.clipsToBounds = YES; landView.backgroundColor = [UIColor blackColor]; [self.view addSubview:landView];
+  UIImageView *bg = [[UIImageView alloc] initWithFrame:CGRectInset(landView.bounds, -60, -140)]; bg.image = art.image ? Fit(art.image, 8) : nil; bg.alpha = .7; [landView addSubview:bg];
   [UIView animateWithDuration:14 delay:0 options:UIViewAnimationOptionRepeat|UIViewAnimationOptionAutoreverse|UIViewAnimationOptionAllowUserInteraction animations:^{ bg.transform = CGAffineTransformConcat(CGAffineTransformMakeRotation(.25), CGAffineTransformMakeScale(1.3, 1.3)); } completion:nil];
-  UIImageView *c = Cover(CGRectMake(24, 30, 200, 200)); c.image = art.image; [wide addSubview:c];
-  UIButton *tap = Button(wide, @"", 1, c.frame, self, @selector(toggle));
+  UIImageView *c = Cover(CGRectMake(24, 30, 200, 200)); c.image = art.image; [landView addSubview:c];
+  UIButton *tap = Button(landView, @"", 1, c.frame, self, @selector(toggle));
   [tap setAccessibilityLabel:@"Play or pause"];
   for (int i = 0; i < 2; i++) {
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(24, 240+i*22, 200, 22)]; l.text = i ? artist.text : title.text;
-    l.textColor = [UIColor colorWithWhite:1 alpha:i ? .7 : 1]; l.font = i ? [UIFont systemFontOfSize:14] : [UIFont boldSystemFontOfSize:17]; [wide addSubview:l];
+    l.textColor = [UIColor colorWithWhite:1 alpha:i ? .7 : 1]; l.font = i ? [UIFont systemFontOfSize:14] : [UIFont boldSystemFontOfSize:17]; [landView addSubview:l];
   }
   LyricsVC *v = [LyricsVC new]; v.lines = lines.count ? lines : ParseLyrics(@"No lyrics in this file.");
-  [self addChildViewController:v]; v.view.frame = CGRectMake(244, 0, z.width-254, z.height); [wide addSubview:v.view]; [v didMoveToParentViewController:self];
+  [self addChildViewController:v]; v.view.frame = CGRectMake(244, 0, z.width-254, z.height); [landView addSubview:v.view]; [v didMoveToParentViewController:self];
 }
 - (void)viewWillTransitionToSize:(CGSize)z withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)c {
   [super viewWillTransitionToSize:z withTransitionCoordinator:c];
   self.view.transform = CGAffineTransformIdentity; [self landscape:z];
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
-- (BOOL)prefersStatusBarHidden { return wide != nil; }
+- (BOOL)prefersStatusBarHidden { return landView != nil; }
 - (void)more {
   if (!shown) return; NSDictionary *t = shown;
   CardVC *c = [CardVC new]; c.name = t[@"title"]; c.image = Art(t); c.modalPresentationStyle = UIModalPresentationOverFullScreen;
@@ -708,7 +708,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   [self presentViewController:c animated:YES completion:nil];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
-  return !wide && ![t.view isKindOfClass:[UISlider class]] && !(panel && [t.view isDescendantOfView:panel.view]);
+  return !landView && ![t.view isKindOfClass:[UISlider class]] && !(panel && [t.view isDescendantOfView:panel.view]);
 }
 - (void)drag:(UIPanGestureRecognizer *)g {
   CGPoint m = [g translationInView:self.view.window], v = [g velocityInView:self.view.window];
