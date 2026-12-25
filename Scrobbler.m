@@ -6,7 +6,9 @@ static NSString *Esc(NSString *s) {
   return [s stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"]];
 }
 static void Send(NSMutableURLRequest *r, void (^done)(NSDictionary *, NSInteger)) {
-  [[[NSURLSession sharedSession] dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *res, NSError *e) {
+  static NSURLSession *wifi;
+  if (!wifi) { NSURLSessionConfiguration *c = [NSURLSessionConfiguration defaultSessionConfiguration]; c.allowsCellularAccess = NO; wifi = [NSURLSession sessionWithConfiguration:c]; }
+  [[wifi dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *res, NSError *e) {
     NSDictionary *j = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
     dispatch_async(dispatch_get_main_queue(), ^{ done(j, [(NSHTTPURLResponse *)res statusCode]); });
   }] resume];
@@ -34,17 +36,30 @@ void LastFMLogin(NSString *user, NSString *pass, void (^done)(BOOL)) {
     done(sk != nil);
   });
 }
-// Separate offline queue per service, sent oldest first.
+static NSMutableURLRequest *LB(NSString *path, NSString *token) {
+  NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[@"https://api.listenbrainz.org/1/" stringByAppendingString:path]]];
+  [r setValue:[@"Token " stringByAppendingString:token ?: @""] forHTTPHeaderField:@"Authorization"];
+  return r;
+}
+static void Post(NSString *type, NSArray *listens, void (^done)(NSDictionary *, NSInteger)) {
+  NSMutableURLRequest *r = LB(@"submit-listens", [D stringForKey:@"lb"]);
+  r.HTTPMethod = @"POST"; [r setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+  r.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"listen_type": type, @"payload": listens} options:0 error:nil];
+  Send(r, done);
+}
+static NSDictionary *Meta(NSDictionary *s) { return @{@"artist_name": s[@"artist"], @"track_name": s[@"title"], @"release_name": s[@"album"]}; }
+// History is kept per service, oldest first, and removed only once accepted.
 static void Flush(NSString *q) {
-  static NSMutableSet *busy; if (!busy) busy = [NSMutableSet set];
+  static NSMutableSet *busy; static NSUInteger batch = 100; if (!busy) busy = [NSMutableSet set];
   NSArray *a = [D arrayForKey:q];
   if (!a.count || [busy containsObject:q]) return;
   NSDictionary *s = a[0];
+  NSUInteger n = [q isEqual:@"qlb"] ? MIN(a.count, batch) : 1;
   void (^finish)(BOOL) = ^(BOOL ok) {
     [busy removeObject:q];
     if (!ok) return;
     NSMutableArray *m = [[D arrayForKey:q] mutableCopy];
-    [m removeObjectAtIndex:0]; [D setObject:m forKey:q];
+    [m removeObjectsInRange:NSMakeRange(0, MIN(n, m.count))]; [D setObject:m forKey:q];
     Flush(q);
   };
   if ([q isEqual:@"qfm"]) {
@@ -53,24 +68,36 @@ static void Flush(NSString *q) {
     LastFM(@{@"method": @"track.scrobble", @"sk": [D stringForKey:@"sk"], @"artist": s[@"artist"], @"track": s[@"title"], @"album": s[@"album"], @"timestamp": s[@"ts"]},
       ^(NSDictionary *j, NSInteger code) { finish(j[@"scrobbles"] != nil); });
   } else {
-    NSString *token = [D stringForKey:@"lb"];
-    if (!token.length) return;
+    if (![D stringForKey:@"lb"].length) return;
     [busy addObject:q];
-    NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://api.listenbrainz.org/1/submit-listens"]];
-    r.HTTPMethod = @"POST";
-    [r setValue:[@"Token " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
-    [r setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    r.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"listen_type": @"single", @"payload": @[@{@"listened_at": @([s[@"ts"] longLongValue]),
-      @"track_metadata": @{@"artist_name": s[@"artist"], @"track_name": s[@"title"], @"release_name": s[@"album"]}}]} options:0 error:nil];
-    Send(r, ^(NSDictionary *j, NSInteger code) { finish(code == 200); });
+    NSMutableArray *listens = [NSMutableArray array];
+    for (NSDictionary *x in [a subarrayWithRange:NSMakeRange(0, n)]) [listens addObject:@{@"listened_at": @([x[@"ts"] longLongValue]), @"track_metadata": Meta(x)}];
+    Post(@"import", listens, ^(NSDictionary *j, NSInteger code) {
+      if (code == 400 && n > 1) { batch = 1; [busy removeObject:q]; Flush(q); return; } // find the bad one
+      finish(code == 200 || code == 400);
+    });
   }
 }
 void FlushScrobbles(void) { Flush(@"qfm"); Flush(@"qlb"); }
 void Scrobble(NSDictionary *t, long started) {
   NSDictionary *s = @{@"artist": t[@"artist"], @"title": t[@"title"], @"album": t[@"album"], @"ts": [NSString stringWithFormat:@"%ld", started]};
   for (NSString *q in @[@"qfm", @"qlb"]) {
-    if (![D stringForKey:[q isEqual:@"qfm"] ? @"sk" : @"lb"].length) continue;
-    [D setObject:[([D arrayForKey:q] ?: @[]) arrayByAddingObject:s] forKey:q];
+    if ([q isEqual:@"qlb"] && [D boolForKey:@"lboff"]) continue;
+    NSMutableArray *m = [[D arrayForKey:q] ?: @[] mutableCopy];
+    [m addObject:s]; if (m.count > 3000) [m removeObjectAtIndex:0];
+    [D setObject:m forKey:q];
   }
-  FlushScrobbles();
+  [D synchronize]; FlushScrobbles();
+}
+void NowPlayingSend(NSDictionary *t) {
+  if (t && [D stringForKey:@"lb"].length && ![D boolForKey:@"npoff"]) Post(@"playing_now", @[@{@"track_metadata": Meta(t)}], ^(NSDictionary *j, NSInteger code) {});
+}
+void ListenBrainzConnect(NSString *token, void (^done)(NSString *)) {
+  token = [token stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  Send(LB(@"validate-token", token), ^(NSDictionary *j, NSInteger code) {
+    if ([j[@"valid"] boolValue]) {
+      [D setObject:token forKey:@"lb"]; [D setObject:j[@"user_name"] ?: @"Connected" forKey:@"lbuser"]; [D synchronize];
+      done(nil); FlushScrobbles();
+    } else done(code ? (j[@"message"] ?: [NSString stringWithFormat:@"Server said %ld", (long)code]) : @"No Wi-Fi connection.");
+  });
 }

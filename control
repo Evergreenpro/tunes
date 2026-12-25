@@ -1,4 +1,6 @@
-Package: com.example.tunes
+Package: com.evergreenpro.openmusic
+Conflicts: com.example.tunes
+Replaces: com.example.tunes
 Name: Tunes
 Version: 0.1
 Architecture: iphoneos-arm
