@@ -9,7 +9,7 @@ static void AddTag(NSMutableDictionary *t, const char *c, NSUInteger n) {
   NSRange r = [s rangeOfString:@"="];
   if (!s || r.location == NSNotFound) return;
   NSString *k = [s substringToIndex:r.location].lowercaseString;
-  if ([@[@"title", @"artist", @"album", @"lyrics", @"unsyncedlyrics"] containsObject:k]) t[[k isEqual:@"unsyncedlyrics"] ? @"lyrics" : k] = [s substringFromIndex:r.location + 1];
+  if ([@[@"title", @"artist", @"album", @"genre", @"lyrics", @"unsyncedlyrics"] containsObject:k]) t[[k isEqual:@"unsyncedlyrics"] ? @"lyrics" : k] = [s substringFromIndex:r.location + 1];
 }
 static void FlacMeta(void *u, drflac_metadata *m) {
   if (m->type == DRFLAC_METADATA_BLOCK_TYPE_PICTURE) { ((__bridge NSMutableDictionary *)u)[@"art"] = [NSData dataWithBytes:m->data.picture.pPictureData length:m->data.picture.pictureDataSize]; return; }
@@ -43,6 +43,7 @@ NSDictionary *TrackFromFile(NSString *path) {
       if ([m.commonKey isEqual:@"title"] && m.stringValue) t[@"title"] = m.stringValue;
       if ([m.commonKey isEqual:@"artist"] && m.stringValue) t[@"artist"] = m.stringValue;
       if ([m.commonKey isEqual:@"albumName"] && m.stringValue) t[@"album"] = m.stringValue;
+      if ([m.commonKey isEqual:@"type"] && m.stringValue) t[@"genre"] = m.stringValue;
       if ([m.commonKey isEqual:@"artwork"] && m.dataValue) t[@"art"] = m.dataValue;
     }
     double d = CMTimeGetSeconds(a.duration);

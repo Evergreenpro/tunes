@@ -13,29 +13,31 @@ static void Send(NSMutableURLRequest *r, void (^done)(NSDictionary *, NSInteger)
     dispatch_async(dispatch_get_main_queue(), ^{ done(j, [(NSHTTPURLResponse *)res statusCode]); });
   }] resume];
 }
-static void LastFM(NSDictionary *params, void (^done)(NSDictionary *, NSInteger)) {
+static void API(BOOL libre, NSDictionary *params, void (^done)(NSDictionary *, NSInteger)) {
   NSMutableDictionary *p = [params mutableCopy];
-  p[@"api_key"] = [D stringForKey:@"key"] ?: @"";
+  p[@"api_key"] = libre ? @"openmusicopenmusicopenmusic000000" : ([D stringForKey:@"key"] ?: @"");
   NSMutableString *sig = [NSMutableString string], *body = [NSMutableString stringWithString:@"format=json"];
   for (NSString *k in [p.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
     [sig appendFormat:@"%@%@", k, p[k]];
     [body appendFormat:@"&%@=%@", Esc(k), Esc(p[k])];
   }
-  [sig appendString:[D stringForKey:@"secret"] ?: @""];
+  [sig appendString:libre ? @"openmusicopenmusicopenmusic000000" : ([D stringForKey:@"secret"] ?: @"")];
   unsigned char h[16]; const char *c = sig.UTF8String; CC_MD5(c, (CC_LONG)strlen(c), h);
   [body appendString:@"&api_sig="];
   for (int i = 0; i < 16; i++) [body appendFormat:@"%02x", h[i]];
-  NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://ws.audioscrobbler.com/2.0/"]];
+  NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:libre ? @"https://libre.fm/2.0/" : @"https://ws.audioscrobbler.com/2.0/"]];
   r.HTTPMethod = @"POST"; r.HTTPBody = [body dataUsingEncoding:NSUTF8StringEncoding];
   Send(r, done);
 }
-void LastFMLogin(NSString *user, NSString *pass, void (^done)(BOOL)) {
-  LastFM(@{@"method": @"auth.getMobileSession", @"username": user, @"password": pass}, ^(NSDictionary *j, NSInteger s) {
+static void Login(BOOL libre, NSString *user, NSString *pass, void (^done)(BOOL)) {
+  API(libre, @{@"method": @"auth.getMobileSession", @"username": user, @"password": pass}, ^(NSDictionary *j, NSInteger s) {
     NSString *sk = j[@"session"][@"key"];
-    if (sk) [D setObject:sk forKey:@"sk"];
+    if (sk) [D setObject:sk forKey:libre ? @"sklibre" : @"sk"];
     done(sk != nil);
   });
 }
+void LastFMLogin(NSString *user, NSString *pass, void (^done)(BOOL)) { Login(NO, user, pass, done); }
+void LibreFMLogin(NSString *user, NSString *pass, void (^done)(BOOL)) { Login(YES, user, pass, done); }
 static NSMutableURLRequest *LB(NSString *path, NSString *token) {
   NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[@"https://api.listenbrainz.org/1/" stringByAppendingString:path]]];
   [r setValue:[@"Token " stringByAppendingString:token ?: @""] forHTTPHeaderField:@"Authorization"];
@@ -47,7 +49,13 @@ static void Post(NSString *type, NSArray *listens, void (^done)(NSDictionary *, 
   r.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"listen_type": type, @"payload": listens} options:0 error:nil];
   Send(r, done);
 }
-static NSDictionary *Meta(NSDictionary *s) { return @{@"artist_name": s[@"artist"], @"track_name": s[@"title"], @"release_name": s[@"album"]}; }
+static NSDictionary *Meta(NSDictionary *s) {
+  NSMutableDictionary *m = [@{@"artist_name": s[@"artist"], @"track_name": s[@"title"]} mutableCopy];
+  if (![s[@"album"] isEqual:@"Unknown Album"]) m[@"release_name"] = s[@"album"];
+  NSMutableDictionary *extra = [@{@"media_player": @"OpenMusic", @"submission_client": @"OpenMusic", @"submission_client_version": @"0.3"} mutableCopy];
+  if ([s[@"ms"] longLongValue] > 0) extra[@"duration_ms"] = @([s[@"ms"] longLongValue]);
+  m[@"additional_info"] = extra; return m;
+}
 // History is kept per service, oldest first, and removed only once accepted.
 static void Flush(NSString *q) {
   static NSMutableSet *busy; static NSUInteger batch = 100; if (!busy) busy = [NSMutableSet set];
@@ -62,26 +70,29 @@ static void Flush(NSString *q) {
     [m removeObjectsInRange:NSMakeRange(0, MIN(n, m.count))]; [D setObject:m forKey:q];
     Flush(q);
   };
-  if ([q isEqual:@"qfm"]) {
-    if (![D stringForKey:@"sk"]) return;
+  if (![q isEqual:@"qlb"]) {
+    BOOL libre = [q isEqual:@"qlibre"]; NSString *sk = [D stringForKey:libre ? @"sklibre" : @"sk"];
+    if (!sk) return;
     [busy addObject:q];
-    LastFM(@{@"method": @"track.scrobble", @"sk": [D stringForKey:@"sk"], @"artist": s[@"artist"], @"track": s[@"title"], @"album": s[@"album"], @"timestamp": s[@"ts"]},
+    API(libre, @{@"method": @"track.scrobble", @"sk": sk, @"artist": s[@"artist"], @"track": s[@"title"], @"album": s[@"album"], @"timestamp": s[@"ts"]},
       ^(NSDictionary *j, NSInteger code) { finish(j[@"scrobbles"] != nil); });
   } else {
     if (![D stringForKey:@"lb"].length) return;
     [busy addObject:q];
     NSMutableArray *listens = [NSMutableArray array];
     for (NSDictionary *x in [a subarrayWithRange:NSMakeRange(0, n)]) [listens addObject:@{@"listened_at": @([x[@"ts"] longLongValue]), @"track_metadata": Meta(x)}];
-    Post(@"import", listens, ^(NSDictionary *j, NSInteger code) {
+    Post(n == 1 ? @"single" : @"import", listens, ^(NSDictionary *j, NSInteger code) {
       if (code == 400 && n > 1) { batch = 1; [busy removeObject:q]; Flush(q); return; } // find the bad one
-      finish(code == 200 || code == 400);
+      [D setObject:code == 200 ? @"Last send worked." : [NSString stringWithFormat:@"Last send: %ld %@", (long)code, j[@"error"] ?: (code ? @"" : @"(no Wi-Fi)")] forKey:@"lblast"];
+      finish(code == 200); // nothing is thrown away unless accepted
     });
   }
 }
-void FlushScrobbles(void) { Flush(@"qfm"); Flush(@"qlb"); }
+void FlushScrobbles(void) { Flush(@"qfm"); Flush(@"qlb"); Flush(@"qlibre"); }
 void Scrobble(NSDictionary *t, long started) {
-  NSDictionary *s = @{@"artist": t[@"artist"], @"title": t[@"title"], @"album": t[@"album"], @"ts": [NSString stringWithFormat:@"%ld", started]};
-  for (NSString *q in @[@"qfm", @"qlb"]) {
+  NSDictionary *s = @{@"artist": t[@"artist"], @"title": t[@"title"], @"album": t[@"album"], @"ts": [NSString stringWithFormat:@"%ld", started], @"ms": @((long long)([t[@"duration"] doubleValue]*1000))};
+  for (NSString *q in @[@"qfm", @"qlb", @"qlibre"]) {
+    if ([q isEqual:@"qlibre"] && ![D stringForKey:@"sklibre"]) continue;
     if ([q isEqual:@"qlb"] && [D boolForKey:@"lboff"]) continue;
     NSMutableArray *m = [[D arrayForKey:q] ?: @[] mutableCopy];
     [m addObject:s]; if (m.count > 3000) [m removeObjectAtIndex:0];

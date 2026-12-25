@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>application-identifier</key><string>com.evergreenpro.openmusic</string>
-<key>com.apple.private.tcc.allow</key><array><string>kTCCServiceMediaLibrary</string></array>
+<key>com.apple.private.tcc.allow</key><array><string>kTCCServiceMediaLibrary</string><string>kTCCServicePhotos</string></array>
 </dict></plist>
