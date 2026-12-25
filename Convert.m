@@ -19,7 +19,7 @@ static BOOL Encode(NSURL *src, NSURL *wav, NSURL *tmp) {
   NSMutableArray *tags = [@[Meta(AVMetadataKeySpaceCommon, AVMetadataCommonKeyTitle, t[@"title"]), Meta(AVMetadataKeySpaceCommon, AVMetadataCommonKeyArtist, t[@"artist"]),
     Meta(AVMetadataKeySpaceCommon, AVMetadataCommonKeyAlbumName, t[@"album"])] mutableCopy];
   if (t[@"art"]) [tags addObject:Meta(AVMetadataKeySpaceCommon, AVMetadataCommonKeyArtwork, t[@"art"])];
-  if (t[@"lyrics"]) [tags addObject:Meta(AVMetadataKeySpaceiOpenMusic, AVMetadataiOpenMusicMetadataKeyLyrics, t[@"lyrics"])];
+  if (t[@"lyrics"]) [tags addObject:Meta(AVMetadataKeySpaceiTunes, AVMetadataiTunesMetadataKeyLyrics, t[@"lyrics"])];
   writer.metadata = tags;
   [reader addOutput:out]; [writer addInput:in];
   if (![reader startReading] || ![writer startWriting]) return NO;
