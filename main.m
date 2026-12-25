@@ -75,21 +75,27 @@ static UIImage *Art(NSDictionary *t) {
   return i;
 }
 // Large cover, only for the current song.
-static UIImage *FullArt(NSDictionary *t) {
-  @synchronized([NSCache class]) {
-  static NSString *last; static UIImage *img;
+static NSString *artId; static UIImage *artImage;
+static UIImage *LoadFullArt(NSDictionary *t) {
   if (!t) return nil;
-  if ([Id(t) isEqual:last]) return img;
-  last = Id(t); img = nil;
+  if ([Id(t) isEqual:artId]) return artImage;
+  artId = Id(t); artImage = nil;
   NSURL *u = t[@"url"];
   if (t[@"pid"]) {
     MPMediaQuery *q = [MPMediaQuery songsQuery];
     [q addFilterPredicate:[MPMediaPropertyPredicate predicateWithValue:t[@"pid"] forProperty:MPMediaItemPropertyPersistentID]];
-    img = [((MPMediaItem *)q.items.firstObject).artwork imageWithSize:CGSizeMake(500, 500)];
-  } else if (u.isFileURL) { NSData *d = TrackFromFile(u.path)[@"art"]; if (d) img = [UIImage imageWithData:d]; }
-  if (!img) img = Folder(u) ?: Art(t);
-  return img;
-  }
+    artImage = [((MPMediaItem *)q.items.firstObject).artwork imageWithSize:CGSizeMake(500, 500)];
+  } else if (u.isFileURL) { NSData *d = TrackFromFile(u.path)[@"art"]; if (d) artImage = [UIImage imageWithData:d]; }
+  if (!artImage) artImage = Folder(u) ?: Art(t);
+  return artImage;
+}
+// One caller at a time, without @synchronized (it needs unwind symbols this SDK lacks).
+static UIImage *FullArt(NSDictionary *t) {
+  static dispatch_queue_t q; static dispatch_once_t once;
+  dispatch_once(&once, ^{ q = dispatch_queue_create("art", NULL); });
+  __block UIImage *result;
+  dispatch_sync(q, ^{ result = LoadFullArt(t); });
+  return result;
 }
 static void Publish(NSArray *a, NSDictionary *lists) {
   dispatch_async(dispatch_get_main_queue(), ^{
