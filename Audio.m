@@ -12,6 +12,7 @@ static void AddTag(NSMutableDictionary *t, const char *c, NSUInteger n) {
   if ([@[@"title", @"artist", @"album", @"lyrics", @"unsyncedlyrics"] containsObject:k]) t[[k isEqual:@"unsyncedlyrics"] ? @"lyrics" : k] = [s substringFromIndex:r.location + 1];
 }
 static void FlacMeta(void *u, drflac_metadata *m) {
+  if (m->type == DRFLAC_METADATA_BLOCK_TYPE_PICTURE) { ((__bridge NSMutableDictionary *)u)[@"art"] = [NSData dataWithBytes:m->data.picture.pPictureData length:m->data.picture.pictureDataSize]; return; }
   if (m->type != DRFLAC_METADATA_BLOCK_TYPE_VORBIS_COMMENT) return;
   drflac_vorbis_comment_iterator it;
   drflac_init_vorbis_comment_iterator(&it, m->data.vorbis_comment.commentCount, m->data.vorbis_comment.pComments);
@@ -32,6 +33,8 @@ NSDictionary *TrackFromFile(NSString *path) {
     if (f) {
       const OpusTags *g = op_tags(f, -1);
       for (int i = 0; g && i < g->comments; i++) AddTag(t, g->user_comments[i], g->comment_lengths[i]);
+      const char *pic = opus_tags_query(g, "METADATA_BLOCK_PICTURE", 0); OpusPictureTag pt;
+      if (pic && !opus_picture_tag_parse(&pt, pic)) { t[@"art"] = [NSData dataWithBytes:pt.data length:pt.data_length]; opus_picture_tag_clear(&pt); }
       t[@"duration"] = @(op_pcm_total(f, -1) / 48000.0); op_free(f);
     }
   } else {
