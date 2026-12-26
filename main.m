@@ -698,10 +698,11 @@ static SongsVC *Group(NSString *key, NSString *value);
   self.view.backgroundColor = [UIColor darkGrayColor]; self.view.tintColor = [UIColor whiteColor];
   grad = [CAGradientLayer layer]; grad.frame = r; [self.view.layer addSublayer:grad];
   UIView *grab = [[UIView alloc] initWithFrame:CGRectMake(w/2-18, 30, 36, 5)]; grab.backgroundColor = [UIColor colorWithWhite:1 alpha:.5]; grab.layer.cornerRadius = 2.5; [self.view addSubview:grab];
+  BOOL novol = [D boolForKey:@"novol"]; CGFloat low = novol ? 36 : 0;
   art = Cover(CGRectMake((w-240-low)/2, 46, 240+low, 240+low)); [self.view addSubview:art];
   thumb = Cover(CGRectMake(20, 46, 48, 48)); [self.view addSubview:thumb];
   head = [self label:CGRectMake(78, 46, w-98, 48) size:15 alpha:1]; head.numberOfLines = 2;
-  BOOL novol = [D boolForKey:@"novol"]; CGFloat y = h - (novol ? 160 : 196), low = novol ? 36 : 0;
+  CGFloat y = h - (novol ? 160 : 196);
   names = [[UIView alloc] initWithFrame:CGRectMake(20, y-62, w-120, 42)]; names.clipsToBounds = YES; [self.view addSubview:names];
   title = [self label:CGRectMake(0, 0, w-120, 22) size:16 alpha:1]; title.font = [OMFont bold:16];
   [names addSubview:title];
@@ -1774,7 +1775,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   else if ([n isEqual:@"Use system font"]) { [D setBool:![D boolForKey:@"sysfont"] forKey:@"sysfont"]; [self rebuild]; }
   else if ([n hasPrefix:@"Profile picture"]) { [D setBool:![D boolForKey:@"avatar"] forKey:@"avatar"]; [self rebuild]; }
   else if ([n isEqual:@"Navigation bar"]) Sheet(self, n, @[@"Floating", @"Normal", @"Curved"], ^(NSString *x) { [D setInteger:[@[@"Floating", @"Normal", @"Curved"] indexOfObject:x] forKey:@"barstyle"]; [self rebuild]; });
-  else if ([n isEqual:@"Now playing pill", @"Hide headers", @"Hide Home tab", @"Hide volume bar"]) { if (![D integerForKey:@"barstyle"]) Toast(@"Choose Normal or Curved navigation first"); else { [D setInteger:![D integerForKey:@"pillstyle"] forKey:@"pillstyle"]; [self rebuild]; } }
+  else if ([n isEqual:@"Now playing pill"]) { if (![D integerForKey:@"barstyle"]) Toast(@"Choose Normal or Curved navigation first"); else { [D setInteger:![D integerForKey:@"pillstyle"] forKey:@"pillstyle"]; [self rebuild]; } }
   else if ([n hasPrefix:@"Hide"]) { NSString *k = [n isEqual:@"Hide headers"] ? @"hidehead" : [n isEqual:@"Hide Home tab"] ? @"nohome" : @"novol"; [D setBool:![D boolForKey:k] forKey:k]; [self rebuild]; }
   else if ([n isEqual:@"ListenBrainz"]) Push(self, [LBVC new]);
   else if ([n hasPrefix:@"Last.fm API"]) [self ask:n fields:@[@"API key", @"Shared secret"] done:^(NSString *one, NSString *two) { [D setObject:one forKey:@"key"]; [D setObject:two forKey:@"secret"]; }];
