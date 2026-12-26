@@ -71,12 +71,26 @@ static void LoadPalette(void) {
   for (int k = 0; k < 10 && fabs(Lum(accent) - Lum(bg)) < .3; k++) accent = Mix(accent, text, .15);
   Pal[0] = bg; Pal[1] = Mix(bg, text, mode == 0 ? .035 : mode == 2 ? .09 : .07); Pal[2] = text; Pal[3] = Mix(text, bg, .32); Pal[4] = accent;
 }
+@interface OMFont : NSObject
++ (UIFont *)plain:(CGFloat)z;
++ (UIFont *)bold:(CGFloat)z;
+@end
+@implementation OMFont
+// The bundled rounded font, unless the person chose the system font.
++ (UIFont *)custom:(CGFloat)z {
+  if ([D boolForKey:@"sysfont"]) return nil;
+  static NSArray *fd; if (!fd) fd = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)[[NSBundle mainBundle] URLForResource:@"AppFont" withExtension:@"ttf"])) ?: @[];
+  return fd.count ? CFBridgingRelease(CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)fd[0], z, NULL)) : nil;
+}
++ (UIFont *)plain:(CGFloat)z { return [self custom:z] ?: [UIFont systemFontOfSize:z]; }
++ (UIFont *)bold:(CGFloat)z { return [self custom:z] ?: [UIFont boldSystemFontOfSize:z]; }
+@end
 static BOOL Dark(void) { return Theme() >= 6 ? Lum(Pal[0]) < .55 : Theme() != 0; }
 static UIColor *Ink(void) { return Theme() >= 6 ? RGB(Pal[2]) : Dark() ? [UIColor whiteColor] : [UIColor blackColor]; }
 static UIColor *Subdued(void) { return Theme() >= 6 ? RGB(Pal[3]) : [UIColor grayColor]; }
 static UIColor *Paper(void) { if (Theme() >= 6) return RGB(Pal[0]); int c[6] = {0xffffff, 0x121212, 0x000000, 0xffffff, 0x0d1626, 0x21121f}; return RGB(c[Theme()]); }
 static UIColor *CardColor(void) { if (Theme() >= 6) return RGB(Pal[1]); int c[6] = {0xf1f1f4, 0x222224, 0x161618, 0xf1f1f4, 0x18253b, 0x321c30}; return RGB(c[Theme()]); }
-static UILabel *InkLabel(CGRect f) { UILabel *l = [[UILabel alloc] initWithFrame:f]; l.textColor = Ink(); return l; }
+static UILabel *InkLabel(CGRect f) { UILabel *l = [[UILabel alloc] initWithFrame:f]; l.textColor = Ink(); l.font = [OMFont plain:17]; return l; }
 static BOOL Scanning; static NSUInteger ScanCount;
 static BOOL CanRotate;
 // iOS's own transliteration, shown under non-Latin lyric lines.
@@ -96,6 +110,7 @@ static void Open(UIViewController *from, NSString *name);
 - (instancetype)initWithStyle:(UITableViewCellStyle)st reuseIdentifier:(NSString *)r {
   self = [super initWithStyle:st reuseIdentifier:r];
   self.backgroundColor = Paper(); self.textLabel.textColor = Ink(); self.detailTextLabel.textColor = Subdued();
+  self.textLabel.font = [OMFont plain:17]; self.detailTextLabel.font = [OMFont plain:st == UITableViewCellStyleSubtitle ? 12 : 17];
   return self;
 }
 @end
@@ -340,7 +355,7 @@ static UIImageView *Cover(CGRect f) {
 }
 static UIButton *Button(UIView *in, NSString *s, CGFloat size, CGRect f, id target, SEL a) {
   UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-  b.frame = f; if ([s hasPrefix:@"@"]) [b setImage:Icon([s substringFromIndex:1], size) forState:UIControlStateNormal]; else [b setTitle:s forState:UIControlStateNormal]; b.titleLabel.font = [UIFont systemFontOfSize:size];
+  b.frame = f; if ([s hasPrefix:@"@"]) [b setImage:Icon([s substringFromIndex:1], size) forState:UIControlStateNormal]; else [b setTitle:s forState:UIControlStateNormal]; b.titleLabel.font = [OMFont plain:size];
   [b addTarget:target action:a forControlEvents:UIControlEventTouchUpInside]; [in addSubview:b]; return b;
 }
 
@@ -389,7 +404,7 @@ static UIImage *PlaylistArt(NSString *name, NSArray *tracks) { return [UIImage i
   UIVisualEffectView *card = Frost(CGRectMake(8, z.height-h-70, w, h)), *no = Frost(CGRectMake(8, z.height-62, w, 54));
   for (UIView *v in @[card, no]) { v.layer.cornerRadius = 12; v.clipsToBounds = YES; [self.view addSubview:v]; }
   UIImageView *c = Cover(CGRectMake(14, 12, 66, 66)); c.image = self.image; [card.contentView addSubview:c];
-  UILabel *l = InkLabel(CGRectMake(94, 20, w-104, 50)); l.text = self.name; l.font = [UIFont boldSystemFontOfSize:18]; l.numberOfLines = 2; [card.contentView addSubview:l];
+  UILabel *l = InkLabel(CGRectMake(94, 20, w-104, 50)); l.text = self.name; l.font = [OMFont bold:18]; l.numberOfLines = 2; [card.contentView addSubview:l];
   for (NSUInteger i = 0; i < self.items.count; i++) {
     UIButton *b = Button(card.contentView, self.items[i][0], 19, CGRectMake(0, 90+i*44, w, 44), self, @selector(tap:));
     b.tag = i; b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft; b.contentEdgeInsets = UIEdgeInsetsMake(0, 18, 0, 0);
@@ -466,12 +481,12 @@ static NSString *LyricText(NSDictionary *t) {
     NSMutableAttributedString *only = [[NSMutableAttributedString alloc] initWithString:r attributes:[a attributesAtIndex:0 effectiveRange:NULL]];
     a = only; r = nil;
   }
-  if (r) [a appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:r] attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14], NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:now ? .8 : .3]}]];
+  if (r) [a appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:r] attributes:@{NSFontAttributeName: [OMFont plain:14], NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:now ? .8 : .3]}]];
   c.textLabel.attributedText = a;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   UITableViewCell *c = [[OMCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-  c.backgroundColor = [UIColor clearColor]; c.textLabel.numberOfLines = 0; c.textLabel.font = [UIFont boldSystemFontOfSize:20]; c.selectionStyle = UITableViewCellSelectionStyleNone;
+  c.backgroundColor = [UIColor clearColor]; c.textLabel.numberOfLines = 0; c.textLabel.font = [OMFont bold:20]; c.selectionStyle = UITableViewCellSelectionStyleNone;
   [self style:c row:i.row]; return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
@@ -507,7 +522,7 @@ static void Toast(NSString *text) {
   [super viewDidLoad]; CGFloat w = UIScreen.mainScreen.bounds.size.width;
   self.tableView.backgroundColor = [UIColor clearColor]; self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone; self.tableView.rowHeight = 56; self.tableView.allowsSelectionDuringEditing = YES;
   UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 36)];
-  UILabel *l = InkLabel(CGRectMake(16, 0, 220, 36)); l.text = @"Continue Playing"; l.textColor = [UIColor whiteColor]; l.font = [UIFont boldSystemFontOfSize:17]; [h addSubview:l];
+  UILabel *l = InkLabel(CGRectMake(16, 0, 220, 36)); l.text = @"Continue Playing"; l.textColor = [UIColor whiteColor]; l.font = [OMFont bold:17]; [h addSubview:l];
   self.tableView.tableHeaderView = h; self.tableView.editing = YES;
   UIPanGestureRecognizer *p = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pull:)]; p.delegate = (id<UIGestureRecognizerDelegate>)self; [self.tableView addGestureRecognizer:p];
 }
@@ -524,7 +539,7 @@ static void Toast(NSString *text) {
     held = [self.tableView cellForRowAtIndexPath:[self.tableView indexPathForRowAtPoint:[g locationInView:self.tableView]]];
     if (!held) return;
     tag = InkLabel(CGRectMake(held.bounds.size.width, 0, 0, held.bounds.size.height));
-    tag.text = @"Remove"; tag.textAlignment = NSTextAlignmentCenter; tag.textColor = [UIColor whiteColor]; tag.font = [UIFont boldSystemFontOfSize:13];
+    tag.text = @"Remove"; tag.textAlignment = NSTextAlignmentCenter; tag.textColor = [UIColor whiteColor]; tag.font = [OMFont bold:13];
     tag.backgroundColor = [UIColor colorWithRed:.9 green:.22 blue:.2 alpha:1]; tag.clipsToBounds = YES; [held addSubview:tag];
   }
   if (!held) return;
@@ -623,7 +638,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
 @end
 @implementation NowVC { UIImageView *back, *art, *thumb; UILabel *title, *artist, *line, *gone, *left, *head; CAGradientLayer *grad; UISlider *bar; NSTimer *timer; UIButton *play, *star, *lyr, *que, *shuf, *rep; NSDictionary *shown; NSArray *lines; UITableViewController *panel; BOOL sideways, morphing; UIButton *dots; UIView *clip, *landView; UILabel *chev; }
 - (UILabel *)label:(CGRect)f size:(CGFloat)z alpha:(CGFloat)a {
-  UILabel *l = [[UILabel alloc] initWithFrame:f]; l.font = [UIFont systemFontOfSize:z]; l.textColor = [UIColor colorWithWhite:1 alpha:a]; [self.view addSubview:l]; return l;
+  UILabel *l = [[UILabel alloc] initWithFrame:f]; l.font = [OMFont plain:z]; l.textColor = [UIColor colorWithWhite:1 alpha:a]; [self.view addSubview:l]; return l;
 }
 - (UIButton *)icon:(NSString *)n size:(CGFloat)z x:(CGFloat)x y:(CGFloat)y action:(SEL)a {
   UIButton *b = Button(self.view, [@"@" stringByAppendingString:n], z, CGRectMake(x-28, y-22, 56, 44), self, a);
@@ -644,7 +659,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   thumb = Cover(CGRectMake(20, 46, 48, 48)); [self.view addSubview:thumb];
   head = [self label:CGRectMake(78, 46, w-98, 48) size:15 alpha:1]; head.numberOfLines = 2;
   CGFloat y = h - 196;
-  title = [self label:CGRectMake(20, y-62, w-120, 22) size:16 alpha:1]; title.font = [UIFont boldSystemFontOfSize:16];
+  title = [self label:CGRectMake(20, y-62, w-120, 22) size:16 alpha:1]; title.font = [OMFont bold:16];
   artist = [self label:CGRectMake(20, y-41, w-120, 20) size:13 alpha:.7];
   clip = [[UIView alloc] initWithFrame:CGRectMake(20, y-20, w-58, 20)]; clip.clipsToBounds = YES; [self.view addSubview:clip];
   line = [self label:clip.bounds size:13 alpha:.9]; [clip addSubview:line];
@@ -809,7 +824,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   [tap setAccessibilityLabel:@"Play or pause"];
   for (int i = 0; i < 2; i++) {
     UILabel *l = InkLabel(CGRectMake(24, 240+i*22, 200, 22)); l.text = i ? artist.text : title.text;
-    l.textColor = [UIColor colorWithWhite:1 alpha:i ? .7 : 1]; l.font = i ? [UIFont systemFontOfSize:14] : [UIFont boldSystemFontOfSize:17]; [landView addSubview:l];
+    l.textColor = [UIColor colorWithWhite:1 alpha:i ? .7 : 1]; l.font = i ? [OMFont plain:14] : [OMFont bold:17]; [landView addSubview:l];
   }
   LyricsVC *v = [LyricsVC new]; v.lines = lines.count ? lines : ParseLyrics(@"No lyrics in this file.");
   [self addChildViewController:v]; v.view.frame = CGRectMake(244, 0, z.width-254, z.height); [landView addSubview:v.view]; [v didMoveToParentViewController:self];
@@ -961,7 +976,7 @@ static SongsVC *Group(NSString *key, NSString *value);
   UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0,0,320,y+46)];
   if (self.header) {
     UIImageView *c = Cover(CGRectMake(14,10,132,132)); c.image = !self.album && !self.person && Playlists()[self.title] ? PlaylistArt(self.title, rows) : Collage(rows); [v addSubview:c];
-    UILabel *l = InkLabel(CGRectMake(160,12,148,52)); l.text = self.title; l.numberOfLines = 2; l.font = [UIFont boldSystemFontOfSize:19]; [v addSubview:l];
+    UILabel *l = InkLabel(CGRectMake(160,12,148,52)); l.text = self.title; l.numberOfLines = 2; l.font = [OMFont bold:19]; [v addSubview:l];
     if (self.album) { UILabel *a = InkLabel(CGRectMake(160,66,148,22)); a.text = rows.firstObject[@"artist"]; a.textColor = self.view.tintColor; [v addSubview:a]; Button(v, @"", 1, a.frame, self, @selector(artistPage)); }
     UIButton *more = Button(v, @"•••", 13, CGRectMake(276,112,30,30), self, @selector(more));
     more.backgroundColor = self.view.tintColor; more.tintColor = [UIColor whiteColor]; more.layer.cornerRadius = 15;
@@ -977,7 +992,7 @@ static SongsVC *Group(NSString *key, NSString *value);
 - (void)playAll { [Player shared].shuffle = NO; if (rows.count) [[Player shared] play:rows at:0]; }
 - (UIView *)strip:(NSString *)heading names:(NSArray *)names key:(NSString *)key y:(CGFloat)y {
   UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0,y,320,212)];
-  UILabel *h = InkLabel(CGRectMake(14,12,292,28)); h.text = heading; h.font = [UIFont boldSystemFontOfSize:20]; [v addSubview:h];
+  UILabel *h = InkLabel(CGRectMake(14,12,292,28)); h.text = heading; h.font = [OMFont bold:20]; [v addSubview:h];
   UIScrollView *sc = [[UIScrollView alloc] initWithFrame:CGRectMake(0,46,320,160)]; [v addSubview:sc];
   NSUInteger n = MIN(names.count, 10); sc.contentSize = CGSizeMake(14+n*134, 160);
   for (NSUInteger i = 0; i < n; i++) {
@@ -985,7 +1000,7 @@ static SongsVC *Group(NSString *key, NSString *value);
     b.accessibilityLabel = names[i]; b.accessibilityValue = key;
     UIImageView *c = Cover(CGRectMake(0,0,122,122)); c.image = Art([Library filteredArrayUsingPredicate:Match(key, names[i])].firstObject); [b addSubview:c];
     if ([key isEqual:@"artist"]) c.layer.cornerRadius = 61;
-    UILabel *l = InkLabel(CGRectMake(0,126,122,20)); l.text = names[i]; l.font = [UIFont systemFontOfSize:13]; [b addSubview:l];
+    UILabel *l = InkLabel(CGRectMake(0,126,122,20)); l.text = names[i]; l.font = [OMFont plain:13]; [b addSubview:l];
   }
   return v;
 }
@@ -1112,7 +1127,7 @@ static SongsVC *Group(NSString *key, NSString *value);
     held = [self.tableView cellForRowAtIndexPath:[self.tableView indexPathForRowAtPoint:[g locationInView:self.tableView]]];
     if (!held) return;
     lift = [[UIView alloc] initWithFrame:held.frame]; lift.clipsToBounds = YES; lift.backgroundColor = Paper();
-    badge = [UILabel new]; badge.numberOfLines = 2; badge.textAlignment = NSTextAlignmentCenter; badge.textColor = [UIColor whiteColor]; badge.font = [UIFont boldSystemFontOfSize:12]; badge.clipsToBounds = YES;
+    badge = [UILabel new]; badge.numberOfLines = 2; badge.textAlignment = NSTextAlignmentCenter; badge.textColor = [UIColor whiteColor]; badge.font = [OMFont bold:12]; badge.clipsToBounds = YES;
     shot = [held snapshotViewAfterScreenUpdates:NO];
     [lift addSubview:badge]; [lift addSubview:shot]; [self.tableView addSubview:lift];
   }
@@ -1192,7 +1207,7 @@ static SongsVC *Group(NSString *key, NSString *value) {
   [cell.contentView.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   UIImageView *v = Cover(CGRectMake(0, 0, 138, 138));
   v.image = Art([Library filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"album == %@", names[i.item]]].firstObject);
-  UILabel *l = InkLabel(CGRectMake(0, 142, 138, 30)); l.text = names[i.item]; l.font = [UIFont systemFontOfSize:14];
+  UILabel *l = InkLabel(CGRectMake(0, 142, 138, 30)); l.text = names[i.item]; l.font = [OMFont plain:14];
   [cell.contentView addSubview:v]; [cell.contentView addSubview:l]; return cell;
 }
 - (void)collectionView:(UICollectionView *)c didSelectItemAtIndexPath:(NSIndexPath *)i { Push(self, Group(@"album", names[i.item])); }
@@ -1207,13 +1222,13 @@ static SongsVC *Group(NSString *key, NSString *value) {
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i { return [self.kind isEqual:@"Playlists"] ? 68 : 44; }
 - (void)tile:(UIButton *)b { Push(self, taps[b.tag]); }
 - (CGFloat)section:(NSString *)title items:(NSArray *)items in:(UIView *)box y:(CGFloat)y {
-  UILabel *h = InkLabel(CGRectMake(14, y+16, 290, 30)); h.text = title; h.font = [UIFont boldSystemFontOfSize:22]; [box addSubview:h];
+  UILabel *h = InkLabel(CGRectMake(14, y+16, 290, 30)); h.text = title; h.font = [OMFont bold:22]; [box addSubview:h];
   y += 56;
   for (NSUInteger i = 0; i < items.count; i++) {
     NSDictionary *x = items[i];
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom]; b.frame = CGRectMake(14 + (i%2)*154, y + (i/2)*174, 138, 168);
     UIImageView *c = Cover(CGRectMake(0, 0, 138, 138)); c.image = x[@"art"]; [b addSubview:c];
-    UILabel *l = InkLabel(CGRectMake(0, 142, 138, 22)); l.text = x[@"name"]; l.font = [UIFont systemFontOfSize:14]; [b addSubview:l];
+    UILabel *l = InkLabel(CGRectMake(0, 142, 138, 22)); l.text = x[@"name"]; l.font = [OMFont plain:14]; [b addSubview:l];
     b.tag = taps.count; [taps addObject:x[@"page"]];
     [b addTarget:self action:@selector(tile:) forControlEvents:UIControlEventTouchUpInside]; [box addSubview:b];
   }
@@ -1254,7 +1269,7 @@ static SongsVC *Group(NSString *key, NSString *value) {
   UITableViewCell *c = [[OMCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
   c.textLabel.text = rows[i.row]; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
   if ([self.kind isEqual:@"Playlists"]) c.imageView.image = Fit(PlaylistArt(rows[i.row], Tracks(Playlists()[rows[i.row]])), 56);
-  if (!self.kind) { c.textLabel.font = [UIFont systemFontOfSize:20]; c.imageView.image = Icon(MenuIcon(rows[i.row]), 26); }
+  if (!self.kind) { c.textLabel.font = [OMFont plain:20]; c.imageView.image = Icon(MenuIcon(rows[i.row]), 26); }
   return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
@@ -1400,7 +1415,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
 - (void)viewDidLoad { [super viewDidLoad]; self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, 72)]; [[NSNotificationCenter defaultCenter] addObserver:self.tableView selector:@selector(reloadData) name:@"lib" object:nil]; }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self.tableView reloadData]; }
 - (NSString *)photo { return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"openmusic-profile.jpg"]; }
-- (NSArray *)menu { return @[@[@"Media library access", @"Add music folder", @"Music folders", @"Rescan library", @"Force rescan (rebuild cache)", @"Remove all folders"], @[@"Theme", @"Accent color", @"Auto theme style", @"Custom theme colors", @"Animated background", @"Romanization"], @[@"ListenBrainz", @"Last.fm API key and secret", @"Last.fm login", @"Libre.fm login"]]; }
+- (NSArray *)menu { return @[@[@"Media library access", @"Add music folder", @"Music folders", @"Rescan library", @"Force rescan (rebuild cache)", @"Remove all folders"], @[@"Theme", @"Accent color", @"Auto theme style", @"Custom theme colors", @"Animated background", @"Romanization", @"Use system font"], @[@"ListenBrainz", @"Last.fm API key and secret", @"Last.fm login", @"Libre.fm login"]]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 6; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s < 2 || s == 5 ? 1 : [[self menu][s-2] count]; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[@"Profile", @"Your collection", @"Library", @"Appearance", @"Playback", @"About"][s]; }
@@ -1410,27 +1425,27 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   c.backgroundColor = Theme() == 0 ? [UIColor whiteColor] : CardColor();
   if (i.section == 0) {
     UIImageView *v = Cover(CGRectMake(14, 10, 60, 60)); v.image = [UIImage imageWithContentsOfFile:[self photo]]; v.layer.cornerRadius = 30; [c.contentView addSubview:v];
-    UILabel *l = InkLabel(CGRectMake(88, 16, 200, 26)); l.text = [D stringForKey:@"name"] ?: @"Your name"; l.font = [UIFont boldSystemFontOfSize:19]; [c.contentView addSubview:l];
-    UILabel *e = InkLabel(CGRectMake(88, 42, 200, 20)); e.text = @"Tap to edit"; e.textColor = [UIColor grayColor]; e.font = [UIFont systemFontOfSize:13]; [c.contentView addSubview:e];
+    UILabel *l = InkLabel(CGRectMake(88, 16, 200, 26)); l.text = [D stringForKey:@"name"] ?: @"Your name"; l.font = [OMFont bold:19]; [c.contentView addSubview:l];
+    UILabel *e = InkLabel(CGRectMake(88, 42, 200, 20)); e.text = @"Tap to edit"; e.textColor = [UIColor grayColor]; e.font = [OMFont plain:13]; [c.contentView addSubview:e];
   } else if (i.section == 1) {
     NSMutableSet *genres = [NSMutableSet set]; NSUInteger loved = [[D arrayForKey:@"loved"] count];
     for (NSDictionary *x in Library) if (x[@"genre"]) [genres addObject:x[@"genre"]];
     NSArray *n = @[@[@"Songs", @(Library.count)], @[@"Albums", @(Names(@"album").count)], @[@"Genres", @(genres.count)], @[@"Loved", @(loved)], @[@"Playlists", @(Playlists().count)], @[@"Artists", @(Names(@"artist").count)]];
     for (int k = 0; k < 6; k++) {
-      UILabel *big = InkLabel(CGRectMake(18+(k%2)*150, 12+(k/2)*60, 130, 28)); big.font = [UIFont boldSystemFontOfSize:22];
+      UILabel *big = InkLabel(CGRectMake(18+(k%2)*150, 12+(k/2)*60, 130, 28)); big.font = [OMFont bold:22];
       big.text = [NSNumberFormatter localizedStringFromNumber:n[k][1] numberStyle:NSNumberFormatterDecimalStyle];
-      UILabel *small = InkLabel(CGRectMake(18+(k%2)*150, 40+(k/2)*60, 130, 18)); small.text = n[k][0]; small.textColor = [UIColor grayColor]; small.font = [UIFont systemFontOfSize:13];
+      UILabel *small = InkLabel(CGRectMake(18+(k%2)*150, 40+(k/2)*60, 130, 18)); small.text = n[k][0]; small.textColor = [UIColor grayColor]; small.font = [OMFont plain:13];
       [c.contentView addSubview:big]; [c.contentView addSubview:small];
     }
     c.selectionStyle = UITableViewCellSelectionStyleNone;
   } else if (i.section == 5) {
     NSArray *about = @[@[@"OpenMusic", @20], @[@"Version 1.0", @13], @[@"Developer: evergreenpro", @13],
-      @[@"OpenMusic was made because old iOS devices had no proper music app. evergreenpro needed one, so he made it and made it open.", @14]];
+      @[@"A modern music player for old iOS devices. They had no proper one, evergreenpro needed it, so he made it and made it open.", @14]];
     CGFloat y = 12;
     for (int k = 0; k < 4; k++) {
       CGFloat h = k == 3 ? 88 : k == 0 ? 26 : 20;
       UILabel *l = InkLabel(CGRectMake(18, y, 284, h)); l.text = about[k][0]; l.numberOfLines = 0;
-      l.font = k ? [UIFont systemFontOfSize:[about[k][1] floatValue]] : [UIFont boldSystemFontOfSize:20];
+      l.font = k ? [OMFont plain:[about[k][1] floatValue]] : [OMFont bold:20];
       if (k == 1 || k == 2) l.textColor = Subdued();
       [c.contentView addSubview:l]; y += h + (k == 2 ? 8 : 0);
     }
@@ -1441,9 +1456,11 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
     if (i.section == 3 && i.row == 2) c.detailTextLabel.text = @[@"Light", @"Neutral", @"Dark"][[D objectForKey:@"autostyle"] ? [D integerForKey:@"autostyle"] : 1];
     if (i.section == 3 && i.row == 4) c.detailTextLabel.text = [D boolForKey:@"animated"] ? @"On" : @"Off";
     if (i.section == 3 && i.row == 5) c.detailTextLabel.text = @[@"Both", @"Only", @"Off"][MIN(MAX([D integerForKey:@"roman"], 0), 2)];
+    if (i.section == 3 && i.row == 6) c.detailTextLabel.text = [D boolForKey:@"sysfont"] ? @"On" : @"Off";
   }
   return c;
 }
+- (void)tableView:(UITableView *)t willDisplayHeaderView:(UIView *)v forSection:(NSInteger)s { ((UITableViewHeaderFooterView *)v).textLabel.font = [OMFont plain:13]; }
 - (void)rebuild { [(id)[UIApplication sharedApplication].delegate performSelector:@selector(build)]; }
 - (void)ask:(NSString *)title fields:(NSArray *)hints done:(void (^)(NSString *, NSString *))done {
   UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
@@ -1489,6 +1506,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   else if ([n isEqual:@"Custom theme colors"]) Push(self, [ColorsVC new]);
   else if ([n isEqual:@"Animated background"]) { [D setBool:![D boolForKey:@"animated"] forKey:@"animated"]; [t reloadData]; }
   else if ([n isEqual:@"Romanization"]) Sheet(self, n, RomanModes(), ^(NSString *x) { [D setInteger:[RomanModes() indexOfObject:x] forKey:@"roman"]; [t reloadData]; });
+  else if ([n isEqual:@"Use system font"]) { [D setBool:![D boolForKey:@"sysfont"] forKey:@"sysfont"]; [self rebuild]; }
   else if ([n isEqual:@"ListenBrainz"]) Push(self, [LBVC new]);
   else if ([n hasPrefix:@"Last.fm API"]) [self ask:n fields:@[@"API key", @"Shared secret"] done:^(NSString *one, NSString *two) { [D setObject:one forKey:@"key"]; [D setObject:two forKey:@"secret"]; }];
   else {
@@ -1508,8 +1526,10 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
 - (void)build {
   LoadPalette();
   [UITableView appearance].backgroundColor = Paper();
-  [UINavigationBar appearance].barTintColor = Paper(); [UITabBar appearance].barTintColor = Paper(); [UINavigationBar appearance].titleTextAttributes = @{NSForegroundColorAttributeName: Ink()};
-  [UITextField appearanceWhenContainedInInstancesOfClasses:@[[UISearchBar class]]].defaultTextAttributes = @{NSForegroundColorAttributeName: Ink()}; [UITableView appearance].separatorColor = [UIColor colorWithWhite:Dark() ? .2 : .8 alpha:1];
+  [UINavigationBar appearance].barTintColor = Paper(); [UITabBar appearance].barTintColor = Paper(); [UINavigationBar appearance].titleTextAttributes = @{NSForegroundColorAttributeName: Ink(), NSFontAttributeName: [OMFont bold:17]};
+  [[UIBarButtonItem appearance] setTitleTextAttributes:@{NSFontAttributeName: [OMFont plain:17]} forState:UIControlStateNormal];
+  [[UITabBarItem appearance] setTitleTextAttributes:@{NSFontAttributeName: [OMFont plain:10]} forState:UIControlStateNormal];
+  [UITextField appearanceWhenContainedInInstancesOfClasses:@[[UISearchBar class]]].defaultTextAttributes = @{NSForegroundColorAttributeName: Ink(), NSFontAttributeName: [OMFont plain:14]}; [UITableView appearance].separatorColor = [UIColor colorWithWhite:Dark() ? .2 : .8 alpha:1];
   [UINavigationBar appearance].barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault;
   [UITabBar appearance].barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault;
   [UISearchBar appearance].barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault;
@@ -1539,7 +1559,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   UITabBarController *tc = (UITabBarController *)self.window.rootViewController;
   tc.tabBar.barTintColor = Paper();
   for (UINavigationController *n in tc.viewControllers) {
-    n.navigationBar.barTintColor = Paper(); n.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName: Ink()};
+    n.navigationBar.barTintColor = Paper(); n.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName: Ink(), NSFontAttributeName: [OMFont bold:17]};
     for (UIViewController *v in n.viewControllers) {
       if ([v isKindOfClass:[UITableViewController class]]) { UITableView *t = ((UITableViewController *)v).tableView; t.backgroundColor = Paper(); [t reloadData]; }
       if ([v isKindOfClass:[UICollectionViewController class]]) { UICollectionView *c = ((UICollectionViewController *)v).collectionView; c.backgroundColor = Paper(); [c reloadData]; }
