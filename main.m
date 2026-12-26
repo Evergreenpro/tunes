@@ -12,6 +12,7 @@ static NSMutableArray *Library;
 static NSDictionary *OpenMusicLists;
 static NSDictionary *Playlists(void) {
   NSMutableDictionary *m = [OpenMusicLists ?: @{} mutableCopy];
+  [m removeObjectsForKeys:[D arrayForKey:@"hidden"] ?: @[]];
   [m addEntriesFromDictionary:[D dictionaryForKey:@"playlists"] ?: @{}];
   return m;
 }
@@ -104,6 +105,7 @@ static NSString *Roman(NSString *s) {
 static NSArray *MenuNames(void) { return @[@"Playlists", @"Loved", @"Artists", @"Albums", @"Songs", @"Folders"]; }
 static NSString *MenuIcon(NSString *n) { return @{@"Playlists": @"addlist", @"Loved": @"heartfill", @"Artists": @"artist", @"Albums": @"album", @"Songs": @"note", @"Folders": @"folder"}[n]; }
 static void Open(UIViewController *from, NSString *name);
+static NSString *PhotoPath(void) { return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"openmusic-profile.jpg"]; }
 @interface OMCell : UITableViewCell
 @end
 @implementation OMCell
@@ -117,7 +119,7 @@ static void Open(UIViewController *from, NSString *name);
 static UIImage *Icon(NSString *n, CGFloat size) {
   static NSCache *made; static NSDictionary *cup, *mat; static NSMutableDictionary *fonts;
   if (!made) { made = [NSCache new]; fonts = [NSMutableDictionary dictionary];
-    cup = @{@"artist":@0xf725, @"album":@0xf3c9, @"note":@0xf46b, @"folder":@0xf434, @"heart2":@0xf442, @"heartfill":@0xf443, @"lyricsfill":@0xf796, @"play":@0xf488, @"pause":@0xf478, @"next":@0xf683, @"prev":@0xf57c, @"shuffle":@0xf4a9, @"repeat":@0xf7bf, @"lyrics":@0xf795, @"queue":@0xf6e8, @"star":@0xf81f, @"starfill":@0xf822, @"more":@0xf46a, @"vol0":@0xf3b8, @"vol1":@0xf3ba};
+    cup = @{@"home":@0xf447, @"artist":@0xf725, @"album":@0xf3c9, @"note":@0xf46b, @"folder":@0xf434, @"heart2":@0xf442, @"heartfill":@0xf443, @"lyricsfill":@0xf796, @"play":@0xf488, @"pause":@0xf478, @"next":@0xf683, @"prev":@0xf57c, @"shuffle":@0xf4a9, @"repeat":@0xf7bf, @"lyrics":@0xf795, @"queue":@0xf6e8, @"star":@0xf81f, @"starfill":@0xf822, @"more":@0xf46a, @"vol0":@0xf3b8, @"vol1":@0xf3ba};
     mat = @{@"search":@0xef7a, @"library":@0xe030, @"settings":@0xe8b8, @"moon":@0xf159, @"heart":@0xe87e, @"addlist":@0xe03b}; }
   NSString *ck = [NSString stringWithFormat:@"%@%.0f", n, size];
   if ([made objectForKey:ck]) return [made objectForKey:ck];
@@ -286,6 +288,10 @@ static NSArray *Tracks(NSArray *ids) {
 - (NSDictionary *)track { return self.queue.count ? self.queue[self.index] : nil; }
 - (void)play:(NSArray *)q at:(NSInteger)i {
   self.queue = q; self.index = i; self.paused = NO;
+  if (self.track) { NSString *ident = Id(self.track);
+    NSArray *old = [([D arrayForKey:@"recent"] ?: @[]) filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self != %@", ident]];
+    [D setObject:[[@[ident] arrayByAddingObjectsFromArray:old] subarrayWithRange:NSMakeRange(0, MIN(old.count+1, 30))] forKey:@"recent"];
+    NSMutableDictionary *n = [[D dictionaryForKey:@"plays"] ?: @{} mutableCopy]; n[ident] = @([n[ident] intValue]+1); [D setObject:n forKey:@"plays"]; }
   [[NSNotificationCenter defaultCenter] postNotificationName:@"track" object:nil];
   [self.av pause]; [self.av replaceCurrentItemWithPlayerItem:nil];
   self.played = 0; self.done = NO; self.started = time(NULL); NowPlayingSend(self.track);
@@ -426,16 +432,18 @@ static UIImage *PlaylistArt(NSString *name, NSArray *tracks) { return [UIImage i
 @implementation CardVC
 - (void)viewDidLoad {
   [super viewDidLoad];
-  CGSize z = UIScreen.mainScreen.bounds.size; CGFloat w = z.width-16, h = 90 + self.items.count*44;
+  CGSize z = UIScreen.mainScreen.bounds.size; CGFloat w = z.width-16, row = MIN(44, (z.height-190) / MAX(self.items.count, 1)), h = 90 + self.items.count*row;
   self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:.3];
   UIVisualEffectView *card = Frost(CGRectMake(8, z.height-h-70, w, h)), *no = Frost(CGRectMake(8, z.height-62, w, 54));
   for (UIView *v in @[card, no]) { v.layer.cornerRadius = 12; v.clipsToBounds = YES; [self.view addSubview:v]; }
   UIImageView *c = Cover(CGRectMake(14, 12, 66, 66)); c.image = self.image; [card.contentView addSubview:c];
   UILabel *l = InkLabel(CGRectMake(94, 20, w-104, 50)); l.text = self.name; l.font = [OMFont bold:18]; l.numberOfLines = 2; [card.contentView addSubview:l];
   for (NSUInteger i = 0; i < self.items.count; i++) {
-    UIButton *b = Button(card.contentView, self.items[i][0], 19, CGRectMake(0, 90+i*44, w, 44), self, @selector(tap:));
+    UIButton *b = Button(card.contentView, self.items[i][0], 19, CGRectMake(0, 90+i*row, w, row), self, @selector(tap:));
+    if ([self.items[i][0] hasPrefix:@"Delete"]) b.tintColor = [UIColor redColor];
     b.tag = i; b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft; b.contentEdgeInsets = UIEdgeInsetsMake(0, 18, 0, 0);
-    UIImageView *ic = [[UIImageView alloc] initWithImage:Icon(self.items[i][1], 26)]; ic.frame = CGRectMake(w-44, 9, 26, 26); [b addSubview:ic];
+    UIImageView *ic = [[UIImageView alloc] initWithImage:Icon(self.items[i][1], 26)]; ic.frame = CGRectMake(w-44, (row-26)/2, 26, 26); [b addSubview:ic];
+    if ([self.items[i] count] > 3) { ic.image = self.items[i][3]; ic.layer.cornerRadius = 13; ic.clipsToBounds = YES; }
     UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, .5)]; line.backgroundColor = [UIColor lightGrayColor]; [b addSubview:line];
   }
   Button(no.contentView, @"Cancel", 20, no.bounds, self, @selector(close));
@@ -552,6 +560,7 @@ static void Toast(NSString *text) {
   self.tableView.backgroundColor = [UIColor clearColor]; self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone; self.tableView.rowHeight = 56; self.tableView.allowsSelectionDuringEditing = YES;
   UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 36)];
   UILabel *l = InkLabel(CGRectMake(16, 0, 220, 36)); l.text = @"Continue Playing"; l.textColor = [UIColor whiteColor]; l.font = [OMFont bold:17]; [h addSubview:l];
+  l.frame = CGRectMake(16, 0, 160, 36); Button(h, @"Clear", 14, CGRectMake(178, 0, 60, 36), self, @selector(clear));
   self.tableView.tableHeaderView = h; self.tableView.editing = YES;
   UIPanGestureRecognizer *p = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pull:)]; p.delegate = (id<UIGestureRecognizerDelegate>)self; [self.tableView addGestureRecognizer:p];
 }
@@ -561,6 +570,7 @@ static void Toast(NSString *text) {
   for (UIView *v in c.subviews) if ([NSStringFromClass([v class]) containsString:@"Reorder"])
     for (UIImageView *m in v.subviews) if ([m isKindOfClass:[UIImageView class]]) { m.image = [m.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]; m.tintColor = [UIColor lightGrayColor]; }
 }
+- (void)clear { Player *p = [Player shared]; if (p.queue.count) p.queue = [p.queue subarrayWithRange:NSMakeRange(0, p.index+1)]; [self.tableView reloadData]; }
 - (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)g {
   CGPoint v = [g velocityInView:self.tableView];
   return v.x < 0 && -v.x > fabs(v.y);
@@ -665,9 +675,11 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
 }
 @end
 
+@class SongsVC;
+static SongsVC *Group(NSString *key, NSString *value);
 @interface NowVC : UIViewController <UIGestureRecognizerDelegate>
 @end
-@implementation NowVC { UIImageView *back, *art, *thumb; UILabel *title, *artist, *line, *gone, *left, *head; CAGradientLayer *grad; UISlider *bar; NSTimer *timer; UIButton *play, *star, *lyr, *que, *shuf, *rep; NSDictionary *shown; NSArray *lines; UITableViewController *panel; BOOL sideways, morphing; UIView *names; UIButton *dots; UIView *clip, *landView; UILabel *chev; }
+@implementation NowVC { UIImageView *back, *art, *thumb; UILabel *title, *artist, *line, *gone, *left, *head; CAGradientLayer *grad; UISlider *bar; NSTimer *timer; UIButton *play, *star, *lyr, *que, *shuf, *rep; NSDictionary *shown; NSArray *lines; UITableViewController *panel; BOOL sideways, morphing; UIView *names, *wctl; UIImageView *wbg, *wart; UILabel *wt, *wa; UISlider *wbar; LyricsVC *wly; UIButton *dots; UIView *clip, *landView; UILabel *chev; }
 - (UILabel *)label:(CGRect)f size:(CGFloat)z alpha:(CGFloat)a {
   UILabel *l = [[UILabel alloc] initWithFrame:f]; l.font = [OMFont plain:z]; l.textColor = [UIColor colorWithWhite:1 alpha:a]; [self.view addSubview:l]; return l;
 }
@@ -686,14 +698,15 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   self.view.backgroundColor = [UIColor darkGrayColor]; self.view.tintColor = [UIColor whiteColor];
   grad = [CAGradientLayer layer]; grad.frame = r; [self.view.layer addSublayer:grad];
   UIView *grab = [[UIView alloc] initWithFrame:CGRectMake(w/2-18, 30, 36, 5)]; grab.backgroundColor = [UIColor colorWithWhite:1 alpha:.5]; grab.layer.cornerRadius = 2.5; [self.view addSubview:grab];
-  art = Cover(CGRectMake((w-252)/2, 44, 252, 252)); [self.view addSubview:art];
+  art = Cover(CGRectMake((w-240-low)/2, 46, 240+low, 240+low)); [self.view addSubview:art];
   thumb = Cover(CGRectMake(20, 46, 48, 48)); [self.view addSubview:thumb];
   head = [self label:CGRectMake(78, 46, w-98, 48) size:15 alpha:1]; head.numberOfLines = 2;
-  CGFloat y = h - 196;
+  BOOL novol = [D boolForKey:@"novol"]; CGFloat y = h - (novol ? 160 : 196), low = novol ? 36 : 0;
   names = [[UIView alloc] initWithFrame:CGRectMake(20, y-62, w-120, 42)]; names.clipsToBounds = YES; [self.view addSubview:names];
   title = [self label:CGRectMake(0, 0, w-120, 22) size:16 alpha:1]; title.font = [OMFont bold:16];
   [names addSubview:title];
   artist = [self label:CGRectMake(0, 21, w-120, 20) size:13 alpha:.7]; [names addSubview:artist];
+  artist.userInteractionEnabled = YES; [artist addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(artistMenu)]];
   clip = [[UIView alloc] initWithFrame:CGRectMake(20, y-20, w-58, 20)]; clip.clipsToBounds = YES; [self.view addSubview:clip];
   line = [self label:clip.bounds size:13 alpha:.9]; [clip addSubview:line];
   chev = [self label:CGRectMake(w-32, y-21, 14, 20) size:17 alpha:.6]; chev.text = @"›";
@@ -709,13 +722,13 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   [self icon:@"prev" size:28 x:w*.22 y:y+56 action:@selector(prev)];
   play = [self icon:@"play" size:34 x:w*.5 y:y+56 action:@selector(toggle)];
   [self icon:@"next" size:28 x:w*.78 y:y+56 action:@selector(next)];
-  for (int i = 0; i < 2; i++) { UIImageView *v = [[UIImageView alloc] initWithImage:Icon(i ? @"vol1" : @"vol0", 14)]; v.center = CGPointMake(i ? w-24 : 24, y+102); [self.view addSubview:v]; }
-  MPVolumeView *vol = [[MPVolumeView alloc] initWithFrame:CGRectMake(42, y+92, w-84, 22)]; vol.showsRouteButton = NO; [vol setVolumeThumbImage:dot forState:UIControlStateNormal]; [self.view addSubview:vol];
-  shuf = [self icon:@"shuffle" size:18 x:w*.12 y:y+156 action:@selector(shuf)];
-  lyr = [self icon:@"lyrics" size:19 x:w*.31 y:y+156 action:@selector(lyrics)];
-  MPVolumeView *air = [[MPVolumeView alloc] initWithFrame:CGRectMake(w/2-18, y+138, 36, 36)]; air.showsVolumeSlider = NO; air.tintColor = [UIColor whiteColor]; [self.view addSubview:air];
-  que = [self icon:@"queue" size:19 x:w*.69 y:y+156 action:@selector(queue)];
-  rep = [self icon:@"repeat" size:18 x:w*.88 y:y+156 action:@selector(again)];
+  for (int i = 0; i < 2; i++) { UIImageView *v = [[UIImageView alloc] initWithImage:Icon(i ? @"vol1" : @"vol0", 14)]; v.center = CGPointMake(i ? w-24 : 24, y+102); v.hidden = novol; [self.view addSubview:v]; }
+  MPVolumeView *vol = [[MPVolumeView alloc] initWithFrame:CGRectMake(42, y+92, w-84, 22)]; vol.hidden = novol; vol.showsRouteButton = NO; [vol setVolumeThumbImage:dot forState:UIControlStateNormal]; [self.view addSubview:vol];
+  shuf = [self icon:@"shuffle" size:18 x:w*.12 y:y+156-low action:@selector(shuf)];
+  lyr = [self icon:@"lyrics" size:19 x:w*.31 y:y+156-low action:@selector(lyrics)];
+  MPVolumeView *air = [[MPVolumeView alloc] initWithFrame:CGRectMake(w/2-18, y+138-low, 36, 36)]; air.showsVolumeSlider = NO; air.tintColor = [UIColor whiteColor]; [self.view addSubview:air];
+  que = [self icon:@"queue" size:19 x:w*.69 y:y+156-low action:@selector(queue)];
+  rep = [self icon:@"repeat" size:18 x:w*.88 y:y+156-low action:@selector(again)];
   for (UIButton *b in @[shuf, lyr, que, rep]) { b.bounds = CGRectMake(0, 0, 38, 38); b.layer.cornerRadius = 19; }
   UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]; pan.delegate = self; [self.view addGestureRecognizer:pan];
   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(update) name:@"track" object:nil];
@@ -730,7 +743,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   timer = [NSTimer scheduledTimerWithTimeInterval:.3 target:self selector:@selector(update) userInfo:nil repeats:YES]; [self update]; }
 - (void)viewWillDisappear:(BOOL)a {
   [super viewWillDisappear:a]; [timer invalidate];
-  if (self.isBeingDismissed) { CanRotate = NO; [[UIDevice currentDevice] setValue:@(UIInterfaceOrientationPortrait) forKey:@"orientation"]; }
+  if (self.isBeingDismissed) { CanRotate = NO; [UIApplication sharedApplication].idleTimerDisabled = NO; [[UIDevice currentDevice] setValue:@(UIInterfaceOrientationPortrait) forKey:@"orientation"]; }
 }
 // Background from the average colour of the cover's top and bottom halves.
 - (void)colour:(UIImage *)image {
@@ -756,13 +769,17 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
     BOOL animate = shown && t;
     shown = t; lines = @[];
     UIImage *small = Art(t);
-    [UIView transitionWithView:art duration:animate ? .4 : 0 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{ art.image = small; } completion:nil];
+    if (animate) { CATransition *f = [CATransition animation]; f.type = kCATransitionFade; f.duration = .45; [art.layer addAnimation:f forKey:@"fade"]; }
+    art.image = small;
     thumb.image = small;
+    for (UILabel *l in @[title, artist]) {
+      [l.layer removeAllAnimations]; l.transform = CGAffineTransformIdentity;
+      CGRect f = l.frame; CGFloat box = names.bounds.size.width, full = [l sizeThatFits:CGSizeMake(2000, 22)].width; f.size.width = MAX(full, box); l.frame = f;
+      if (full > box) [UIView animateWithDuration:(full-box)/35 delay:1.5 options:UIViewAnimationOptionCurveLinear|UIViewAnimationOptionRepeat|UIViewAnimationOptionAutoreverse|UIViewAnimationOptionAllowUserInteraction animations:^{ l.transform = CGAffineTransformMakeTranslation(box-full, 0); } completion:nil];
+    }
     if (animate) {
-      CATransition *x = [CATransition animation]; x.type = kCATransitionPush; x.duration = .35;
-      x.subtype = [Player shared].backwards ? kCATransitionFromLeft : kCATransitionFromRight;
-      x.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-      [names.layer addAnimation:x forKey:@"skip"];
+      CGRect home = names.frame; names.alpha = 0; names.frame = CGRectOffset(home, [Player shared].backwards ? -30 : 30, 0);
+      [UIView animateWithDuration:.3 delay:0 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState animations:^{ names.frame = CGRectMake(20, home.origin.y, home.size.width, home.size.height); names.alpha = 1; } completion:nil];
     }
     title.text = t[@"title"] ?: @"Not Playing"; artist.text = t[@"artist"]; head.text = [NSString stringWithFormat:@"%@\n%@", title.text, t[@"artist"] ?: @""];
     
@@ -772,28 +789,39 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
       UIImage *big = FullArt(t); NSString *s = LyricText(t); NSArray *parsed = s.length ? ParseLyrics(s) : @[];
       dispatch_async(dispatch_get_main_queue(), ^{
         if (shown != t) return;
+        CATransition *f = [CATransition animation]; f.type = kCATransitionFade; f.duration = .3; [art.layer addAnimation:f forKey:@"fade"];
         art.image = thumb.image = big;
         [CATransaction begin]; [CATransaction setAnimationDuration:.7]; [self colour:big]; [CATransaction commit]; lines = parsed;
         if ([panel isKindOfClass:[LyricsVC class]]) { ((LyricsVC *)panel).lines = lines.count ? lines : ParseLyrics(@"No lyrics in this file."); [panel.tableView reloadData]; }
-        if (landView) [UIView transitionWithView:self.view duration:.45 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{ [self landscape:landView.bounds.size]; } completion:nil];
+        if (landView) [self fillWide];
       });
     });
     [panel.tableView reloadData];
   }
   double time = CMTimeGetSeconds(p.av.currentTime), d = [t[@"duration"] doubleValue]; if (isnan(time)) time = 0;
   if (!bar.tracking) { bar.maximumValue = d; bar.value = time; }
+  if (!wbar.tracking) { wbar.maximumValue = d; wbar.value = time; }
+  [(UIButton *)[wctl viewWithTag:9] setImage:Icon(p.paused ? @"play" : @"pause", 34) forState:UIControlStateNormal];
   gone.text = [NSString stringWithFormat:@"%d:%02d", (int)time/60, (int)time%60];
   int rest = MAX(0, d-time); left.text = [NSString stringWithFormat:@"-%d:%02d", rest/60, rest%60];
   NSString *now = @""; for (NSDictionary *l in lines) if ([l[@"t"] doubleValue] >= 0 && [l[@"t"] doubleValue] <= time) now = l[@"s"];
   if (![([D integerForKey:@"roman"] == 1 ? (Roman(now) ?: now) : now) isEqual:line.text ?: @""]) {
     [line.layer removeAllAnimations]; line.transform = CGAffineTransformIdentity;
-    CATransition *up = [CATransition animation]; up.type = kCATransitionPush; up.subtype = kCATransitionFromTop; up.duration = .4;
-    up.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]; [clip.layer addAnimation:up forKey:@"line"]; line.text = [D integerForKey:@"roman"] == 1 ? (Roman(now) ?: now) : now;
     CGFloat full = [line sizeThatFits:CGSizeMake(2000, 20)].width, over = full - clip.bounds.size.width;
     line.frame = CGRectMake(0, 0, MAX(full, clip.bounds.size.width), 20);
-    if (over > 0) [UIView animateWithDuration:over/45 delay:.8 options:UIViewAnimationOptionCurveLinear animations:^{ line.transform = CGAffineTransformMakeTranslation(-over, 0); } completion:nil];
+    line.alpha = 0; line.transform = CGAffineTransformMakeTranslation(0, 9);
+    [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{ line.alpha = 1; line.transform = CGAffineTransformIdentity; } completion:^(BOOL f) {
+      if (f && over > 0) [UIView animateWithDuration:over/45 delay:.6 options:UIViewAnimationOptionCurveLinear animations:^{ line.transform = CGAffineTransformMakeTranslation(-over, 0); } completion:nil];
+    }];
   }
   chev.hidden = !now.length;
+  NSDictionary *cur = nil; for (NSDictionary *l in lines) if ([l[@"t"] doubleValue] >= 0 && [l[@"t"] doubleValue] <= time) cur = l;
+  NSArray *words = cur[@"w"];
+  if (words.count && [line.text isEqual:cur[@"s"]]) {
+    NSUInteger sung = 0; for (NSUInteger k = 0; k < words.count; k++) if ([words[k][0] doubleValue] <= time) sung = k+1 < words.count ? [words[k+1][1] unsignedIntegerValue] : line.text.length;
+    NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:line.text attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:.4]}];
+    [a addAttribute:NSForegroundColorAttributeName value:[UIColor whiteColor] range:NSMakeRange(0, MIN(sung, a.length))]; line.attributedText = a;
+  }
   [play setImage:Icon(p.track && !p.paused ? @"pause" : @"play", 34) forState:UIControlStateNormal];
   BOOL saved = [[D arrayForKey:@"loved"] containsObject:Id(t) ?: @""];
   for (NSArray *ids in Playlists().allValues) if (Id(t) && [ids containsObject:Id(t)]) saved = YES;
@@ -851,22 +879,39 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
 }
 // Landscape: drifting blurred cover, art on the left, synced lyrics on the right.
 - (void)landscape:(CGSize)z {
-  for (UIViewController *c in self.childViewControllers.copy) if (c != panel) { [c.view removeFromSuperview]; [c removeFromParentViewController]; }
+  [wly.view removeFromSuperview]; [wly removeFromParentViewController]; wly = nil;
   [landView removeFromSuperview]; landView = nil;
+  [UIApplication sharedApplication].idleTimerDisabled = z.width > z.height; // stay awake in landscape
   if (z.width < z.height) return;
   landView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, z.width, z.height)]; landView.clipsToBounds = YES; landView.backgroundColor = [UIColor blackColor]; [self.view addSubview:landView];
-  UIImageView *bg = [[UIImageView alloc] initWithFrame:CGRectInset(landView.bounds, -60, -140)]; bg.image = art.image ? Fit(art.image, 8) : nil; bg.alpha = .7; [landView addSubview:bg];
-  [UIView animateWithDuration:14 delay:0 options:UIViewAnimationOptionRepeat|UIViewAnimationOptionAutoreverse|UIViewAnimationOptionAllowUserInteraction animations:^{ bg.transform = CGAffineTransformConcat(CGAffineTransformMakeRotation(.25), CGAffineTransformMakeScale(1.3, 1.3)); } completion:nil];
-  UIImageView *c = Cover(CGRectMake(24, 30, 200, 200)); c.image = art.image; [landView addSubview:c];
-  UIButton *tap = Button(landView, @"", 1, c.frame, self, @selector(toggle));
-  [tap setAccessibilityLabel:@"Play or pause"];
-  for (int i = 0; i < 2; i++) {
-    UILabel *l = InkLabel(CGRectMake(24, 240+i*22, 200, 22)); l.text = i ? artist.text : title.text;
-    l.textColor = [UIColor colorWithWhite:1 alpha:i ? .7 : 1]; l.font = i ? [OMFont plain:14] : [OMFont bold:17]; [landView addSubview:l];
+  wbg = [[UIImageView alloc] initWithFrame:landView.bounds]; wbg.alpha = .5; [landView addSubview:wbg];
+  wart = Cover(CGRectMake(32, 20, 196, 196)); [landView addSubview:wart];
+  UIButton *over = Button(landView, @"", 1, wart.frame, self, @selector(showControls));
+  wctl = [[UIView alloc] initWithFrame:wart.frame]; wctl.backgroundColor = [UIColor colorWithWhite:0 alpha:.45]; wctl.layer.cornerRadius = 5; wctl.hidden = YES; [landView addSubview:wctl];
+  Button(wctl, @"", 1, wctl.bounds, self, @selector(showControls));
+  Player *p = [Player shared];
+  Button(wctl, @"@prev", 28, CGRectMake(8, 72, 56, 52), p, @selector(prev));
+  Button(wctl, @"@play", 34, CGRectMake(70, 72, 56, 52), p, @selector(toggle)).tag = 9;
+  Button(wctl, @"@next", 28, CGRectMake(132, 72, 56, 52), p, @selector(next));
+  for (UIView *v in @[over, wctl]) for (NSNumber *d in @[@(UISwipeGestureRecognizerDirectionLeft), @(UISwipeGestureRecognizerDirectionRight)]) {
+    UISwipeGestureRecognizer *g = [[UISwipeGestureRecognizer alloc] initWithTarget:p action:d.integerValue == UISwipeGestureRecognizerDirectionLeft ? @selector(next) : @selector(last)];
+    g.direction = d.integerValue; [v addGestureRecognizer:g];
   }
-  LyricsVC *v = [LyricsVC new]; v.lines = lines.count ? lines : ParseLyrics(@"No lyrics in this file.");
-  [self addChildViewController:v]; v.view.frame = CGRectMake(244, 0, z.width-254, z.height); [landView addSubview:v.view]; [v didMoveToParentViewController:self];
+  wt = [self label:CGRectZero size:16 alpha:1]; wa = [self label:CGRectZero size:13 alpha:.7];
+  wt.frame = CGRectMake(20, 224, 220, 22); wa.frame = CGRectMake(20, 246, 220, 18);
+  for (UILabel *l in @[wt, wa]) { l.textAlignment = NSTextAlignmentCenter; [landView addSubview:l]; }
+  wbar = [[UISlider alloc] initWithFrame:CGRectMake(30, 274, 200, 24)]; wbar.minimumTrackTintColor = [UIColor whiteColor];
+  [wbar setThumbImage:[bar thumbImageForState:UIControlStateNormal] forState:UIControlStateNormal];
+  [wbar addTarget:self action:@selector(wseek) forControlEvents:UIControlEventValueChanged]; [landView addSubview:wbar];
+  wly = [LyricsVC new]; wly.lines = @[]; [self addChildViewController:wly]; wly.view.frame = CGRectMake(252, 0, z.width-262, z.height); [landView addSubview:wly.view]; [wly didMoveToParentViewController:self];
+  [self fillWide]; [self update];
 }
+- (void)fillWide {
+  wart.image = art.image; wbg.image = art.image ? Fit(art.image, 8) : nil; wt.text = title.text; wa.text = artist.text;
+  wly.lines = lines.count ? lines : ParseLyrics(@"No lyrics in this file."); [wly.tableView reloadData];
+}
+- (void)showControls { wctl.hidden = !wctl.hidden; [self update]; }
+- (void)wseek { [[Player shared].av seekToTime:CMTimeMakeWithSeconds(wbar.value, 600)]; }
 - (void)viewWillTransitionToSize:(CGSize)z withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)c {
   [super viewWillTransitionToSize:z withTransitionCoordinator:c];
   self.view.transform = CGAffineTransformIdentity; [self landscape:z];
@@ -876,7 +921,7 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
 - (void)more {
   if (!shown) return; NSDictionary *t = shown;
   CardVC *c = [CardVC new]; c.name = t[@"title"]; c.image = Art(t); c.modalPresentationStyle = UIModalPresentationOverFullScreen;
-  c.items = @[@[@"Play Next", @"next", ^{ Enqueue(@[t], YES); }], @[@"Add to Queue", @"queue", ^{ Enqueue(@[t], NO); }], @[@"Sleep Timer", @"moon", ^{ [self sleep]; }]];
+  c.items = @[@[@"Play Next", @"next", ^{ Enqueue(@[t], YES); }], @[@"Add to Queue", @"queue", ^{ Enqueue(@[t], NO); }], @[@"Go to Album", @"album", ^{ [self open:@"album" value:t[@"album"]]; }], @[@"Go to Artist", @"artist", ^{ [self goArtist]; }], @[@"Sleep Timer", @"moon", ^{ [self sleep]; }]];
   [self presentViewController:c animated:YES completion:nil];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
@@ -887,12 +932,9 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   if (g.state == UIGestureRecognizerStateBegan) sideways = !panel && fabs(v.x) > fabs(v.y) && CGRectContainsPoint(art.frame, [g locationInView:self.view]);
   CGFloat y = MAX(0, m.y);
   if (sideways) {
-    CGAffineTransform rest = [Player shared].paused ? CGAffineTransformMakeScale(.8, .8) : CGAffineTransformIdentity;
-    if (g.state == UIGestureRecognizerStateChanged) art.transform = CGAffineTransformConcat(rest, CGAffineTransformMakeTranslation(m.x, 0));
-    else if (g.state >= UIGestureRecognizerStateEnded) {
-      if (g.state == UIGestureRecognizerStateEnded && (m.x < -60 || v.x < -600)) { art.transform = rest; [[Player shared] next]; }
-      else if (g.state == UIGestureRecognizerStateEnded && (m.x > 60 || v.x > 600)) { art.transform = rest; [[Player shared] last]; }
-      else [UIView animateWithDuration:.25 animations:^{ art.transform = rest; }];
+    if (g.state == UIGestureRecognizerStateEnded) {
+      if (m.x < -60 || v.x < -600) [[Player shared] next];
+      else if (m.x > 60 || v.x > 600) [[Player shared] last];
     }
   } else if (g.state == UIGestureRecognizerStateChanged) self.view.transform = CGAffineTransformMakeTranslation(0, y);
   else if (g.state == UIGestureRecognizerStateEnded && (y > 140 || v.y > 800)) [self dismissViewControllerAnimated:YES completion:nil];
@@ -901,6 +943,28 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
 - (void)jump:(UITapGestureRecognizer *)g {
   if (bar.maximumValue <= 0) return;
   [bar setValue:[g locationInView:bar].x / bar.bounds.size.width * bar.maximumValue animated:YES]; [self seek];
+}
+- (void)open:(NSString *)key value:(NSString *)value {
+  UITabBarController *tc = (UITabBarController *)self.presentingViewController;
+  [self dismissViewControllerAnimated:YES completion:^{ [(UINavigationController *)tc.selectedViewController pushViewController:(UIViewController *)(id)Group(key, value) animated:YES]; }];
+}
+- (void)goArtist {
+  NSArray *a = Artists(shown);
+  if (a.count == 1) [self open:@"artist" value:a[0]];
+  else if (a.count) {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSString *n in a) {
+      UIImage *pic = Art([Library filteredArrayUsingPredicate:Match(@"artist", n)].firstObject);
+      [items addObject:@[n, @"artist", ^{ [self open:@"artist" value:n]; }, pic ?: [UIImage new]]];
+    }
+    CardVC *c = [CardVC new]; c.name = @"Go to Artist"; c.image = art.image; c.items = items; c.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    [self presentViewController:c animated:YES completion:nil];
+  }
+}
+- (void)artistMenu {
+  if (shown) Sheet(self, shown[@"title"], @[@"Go to Album", @"Go to Artist"], ^(NSString *n) {
+    if ([n hasSuffix:@"Album"]) [self open:@"album" value:shown[@"album"]]; else [self goArtist];
+  });
 }
 - (void)openLine { [self press:lyr]; [self lyrics]; }
 - (void)seek { [[Player shared].av seekToTime:CMTimeMakeWithSeconds(bar.value, 600)]; }
@@ -921,11 +985,16 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
 - (instancetype)initIn:(UIViewController *)h {
   self = [super init]; host = h;
   CGRect r = UIScreen.mainScreen.bounds; CGFloat w = r.size.width-20;
-  ((UITabBarController *)h).tabBar.alpha = 0; // still reserves its space
-  pill = Frost(CGRectMake(10, r.size.height-112, w, 52)); pill.layer.cornerRadius = 26; pill.clipsToBounds = YES;
+  NSInteger bs = [D integerForKey:@"barstyle"]; // float, normal, curved
+  BOOL classic = bs == 1, flat = bs != 0 && [D integerForKey:@"pillstyle"] == 1;
+  ((UITabBarController *)h).tabBar.alpha = classic ? 1 : 0; // still reserves its space
+  CGFloat top = r.size.height - (bs == 0 ? 56 : bs == 1 ? 49 : 58);
+  if (flat) w = r.size.width;
+  pill = Frost(flat ? CGRectMake(0, top-58, w, 58) : CGRectMake(10, top-64, w, 58)); pill.layer.cornerRadius = flat ? 0 : 29; pill.clipsToBounds = YES;
+  pill.effect = [UIBlurEffect effectWithStyle:Dark() ? UIBlurEffectStyleDark : UIBlurEffectStyleLight];
   Button(pill.contentView, @"", 1, pill.bounds, self, @selector(open));
-  art = Cover(CGRectMake(10, 6, 40, 40)); art.layer.cornerRadius = 10; [pill.contentView addSubview:art];
-  label = InkLabel(CGRectMake(60, 6, w-162, 40)); label.numberOfLines = 2; [pill.contentView addSubview:label];
+  art = Cover(CGRectMake(12, 8, 42, 42)); art.layer.cornerRadius = 10; [pill.contentView addSubview:art];
+  label = InkLabel(CGRectMake(64, 9, w-166, 40)); label.numberOfLines = 2; [pill.contentView addSubview:label];
   play = Button(pill.contentView, @"@play", 24, CGRectMake(w-96, 4, 44, 44), [Player shared], @selector(toggle));
   Button(pill.contentView, @"@next", 22, CGRectMake(w-50, 4, 44, 44), [Player shared], @selector(next));
   for (NSNumber *dir in @[@(UISwipeGestureRecognizerDirectionLeft), @(UISwipeGestureRecognizerDirectionRight)]) {
@@ -934,12 +1003,20 @@ static void Sheet(UIViewController *vc, NSString *title, NSArray *names, void (^
   }
   tabs = Frost(CGRectMake(10, r.size.height-56, w, 50)); tabs.layer.cornerRadius = 25; tabs.clipsToBounds = YES;
   items = [NSMutableArray array];
-  NSArray *titles = @[@"Library", @"Search", @"Settings"], *icons = @[@"library", @"search", @"settings"];
-  for (int i = 0; i < 3; i++) {
-    UIButton *b = Button(tabs.contentView, @"", 1, CGRectMake(4+i*(w-8)/3, 4, (w-8)/3, 42), self, @selector(tab:)); b.tag = i; b.layer.cornerRadius = 21;
-    UIImageView *ic = [[UIImageView alloc] initWithImage:Icon(icons[i], 21)]; ic.center = CGPointMake(b.bounds.size.width/2, 15); [b addSubview:ic];
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 26, b.bounds.size.width, 13)]; l.text = titles[i]; l.textAlignment = NSTextAlignmentCenter; l.font = [OMFont plain:10]; l.textColor = Ink(); [b addSubview:l];
+  NSInteger count = ((UITabBarController *)h).viewControllers.count;
+  for (int i = 0; i < count; i++) {
+    UITabBarItem *item = ((UIViewController *)((UITabBarController *)h).viewControllers[i]).tabBarItem;
+    UIButton *b = Button(tabs.contentView, @"", 1, CGRectMake(4+i*(w-8)/count, 4, (w-8)/count, 42), self, @selector(tab:)); b.tag = i; b.layer.cornerRadius = 21;
+    UIImageView *ic = [[UIImageView alloc] initWithImage:item.image]; ic.frame = CGRectMake(b.bounds.size.width/2-11, 4, 22, 22); [b addSubview:ic];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 26, b.bounds.size.width, 13)]; l.text = item.title; l.textAlignment = NSTextAlignmentCenter; l.font = [OMFont plain:10]; l.textColor = Ink(); [b addSubview:l];
     [items addObject:b];
+  }
+  tabs.hidden = classic;
+  if (bs == 2) {
+    CGFloat full = r.size.width;
+    tabs.frame = CGRectMake(0, top, full, 58); tabs.layer.cornerRadius = 0; tabs.effect = nil; tabs.contentView.backgroundColor = CardColor();
+    for (UIButton *b in items) { b.frame = CGRectMake(4+b.tag*(full-8)/count, 6, (full-8)/count, 46); }
+    CAShapeLayer *m = [CAShapeLayer layer]; m.path = [UIBezierPath bezierPathWithRoundedRect:tabs.bounds byRoundingCorners:UIRectCornerTopLeft|UIRectCornerTopRight cornerRadii:CGSizeMake(22, 22)].CGPath; tabs.layer.mask = m;
   }
   [h.view addSubview:pill]; [h.view addSubview:tabs];
   [NSTimer scheduledTimerWithTimeInterval:.25 target:self selector:@selector(update) userInfo:nil repeats:YES];
@@ -1014,17 +1091,21 @@ static NSArray *Names(NSString *key) {
 @property BOOL search, header, album, person;
 @end
 static SongsVC *Group(NSString *key, NSString *value);
-@implementation SongsVC { NSArray *rows; NSString *query; BOOL built; NSString *tinted; UITableViewCell *held; UILabel *badge; UIView *lift, *shot; }
+@implementation SongsVC { UISearchBar *bar; NSArray *rows; NSString *query; BOOL built; NSString *tinted; UITableViewCell *held; UILabel *badge; UIView *lift, *shot; }
 - (void)viewDidLoad {
   [super viewDidLoad];
-  if (self.search) { UISearchBar *s = [UISearchBar new]; s.delegate = self; s.placeholder = @"Your Library"; s.showsCancelButton = YES; self.navigationItem.titleView = s; self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag; }
+  if (self.search) { UISearchBar *s = [UISearchBar new]; s.delegate = self; s.placeholder = @"Your Library"; s.searchBarStyle = UISearchBarStyleMinimal; s.backgroundColor = Paper(); bar = s; self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag; }
   UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]; pan.delegate = (id<UIGestureRecognizerDelegate>)self; [self.tableView addGestureRecognizer:pan];
   [self.tableView addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)]];
   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reload) name:@"lib" object:nil];
 }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self reload]; }
 - (void)searchBar:(UISearchBar *)b textDidChange:(NSString *)s { query = s; built = NO; [self reload]; }
-- (void)searchBarCancelButtonClicked:(UISearchBar *)b { b.text = query = @""; [b resignFirstResponder]; built = NO; [self reload]; self.tabBarController.selectedIndex = 0; }
+- (void)searchBarCancelButtonClicked:(UISearchBar *)b { b.text = query = @""; [b resignFirstResponder]; built = NO; [self reload]; }
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)b { [b setShowsCancelButton:YES animated:YES]; [self.navigationController setNavigationBarHidden:YES animated:YES]; }
+- (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return self.search ? 44 : 0; }
+- (UIView *)tableView:(UITableView *)t viewForHeaderInSection:(NSInteger)s { return self.search ? bar : nil; }
+- (void)searchBarTextDidEndEditing:(UISearchBar *)b { [b setShowsCancelButton:NO animated:YES]; [self.navigationController setNavigationBarHidden:NO animated:YES]; }
 - (void)searchBarSearchButtonClicked:(UISearchBar *)b { [b resignFirstResponder]; }
 - (void)reload {
   NSArray *now = self.source(query ?: @"");
@@ -1035,9 +1116,9 @@ static SongsVC *Group(NSString *key, NSString *value);
   if (built && [now isEqual:rows] && [tinted isEqualToString:[NSString stringWithFormat:@"%@%@%@", Accent(), Paper(), Ink()]]) return;
   tinted = [NSString stringWithFormat:@"%@%@%@", Accent(), Paper(), Ink()];
   built = YES; rows = self.search && !query.length ? @[] : now;
-  self.tableView.tableHeaderView = self.search ? (query.length ? nil : [self matches]) : [self top];
+  self.tableView.tableHeaderView = self.search ? nil : [self top];
   self.tableView.tableFooterView = self.album || self.person ? [self others] : [[UIView alloc] initWithFrame:CGRectMake(0,0,1,56)];
-  if (self.search && query.length) { UIView *m = [self matches]; CGRect f = m.frame; f.size.height += 66; m.frame = f; self.tableView.tableFooterView = m; }
+  if (self.search) { UIView *m = [self matches]; CGRect f = m.frame; f.size.height += 66; m.frame = f; self.tableView.tableFooterView = m; }
   [self.tableView reloadData];
 }
 - (UIView *)top {
@@ -1235,11 +1316,30 @@ static SongsVC *Group(NSString *key, NSString *value);
   if (one) [items addObject:@[@"Go to Artist", @"search", ^{ [self goArtist:tracks[0]]; }]];
   if (!one && [self isList]) [items addObjectsFromArray:@[@[@"Edit Layout", @"settings", ^{ [self editLayout]; }], @[@"Add Songs", @"addlist", ^{ [self addSongs]; }], @[@"Change Cover", @"album", ^{ [self pickCover]; }]]];
   if (!one && [self isList] && [[NSFileManager defaultManager] fileExistsAtPath:CoverFile(self.title)]) [items addObject:@[@"Remove Cover", @"folder", ^{ [[NSFileManager defaultManager] removeItemAtPath:CoverFile(self.title) error:nil]; [self coverChanged]; }]];
+  if (one) [items addObject:@[@"Details", @"note", ^{ [self details:tracks[0]]; }]];
+  if (!one && [self isList]) [items addObject:@[@"Delete Playlist", @"folder", ^{ [self deleteList]; }]];
   CardVC *c = [CardVC new]; c.name = name; c.image = Collage(tracks); c.items = items;
   c.modalPresentationStyle = UIModalPresentationOverFullScreen;
   [self.tabBarController presentViewController:c animated:YES completion:nil];
 }
 - (void)more { [self card:self.title tracks:rows]; }
+- (void)deleteList {
+  [self alert:@"Delete this playlist?" message:@"Your songs are kept." actions:@[[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil],
+    [UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(id x) {
+      NSMutableDictionary *m = [[D dictionaryForKey:@"playlists"] ?: @{} mutableCopy]; [m removeObjectForKey:self.title]; [D setObject:m forKey:@"playlists"];
+      [D setObject:[([D arrayForKey:@"hidden"] ?: @[]) arrayByAddingObject:self.title] forKey:@"hidden"];
+      [self.navigationController popViewControllerAnimated:YES];
+    }]]];
+}
+- (void)details:(NSDictionary *)t {
+  NSURL *u = t[@"url"]; int sec = [t[@"duration"] intValue];
+  NSMutableString *m = [NSMutableString stringWithFormat:@"Title: %@\nArtist: %@\nAlbum: %@\nGenre: %@\nLength: %d:%02d", t[@"title"], t[@"artist"], t[@"album"], t[@"genre"] ?: @"Unknown", sec/60, sec%60];
+  if (u.isFileURL) {
+    unsigned long long size = [[[NSFileManager defaultManager] attributesOfItemAtPath:u.path error:nil] fileSize];
+    [m appendFormat:@"\nFormat: %@\nSize: %.1f MB\nBitrate: about %.0f kbps\nPath: %@", u.pathExtension.uppercaseString, size/1048576.0, sec ? size*8.0/sec/1000 : 0, u.path];
+  }
+  [self alert:@"Details" message:m actions:@[[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]]];
+}
 - (void)pickCover {
   UIImagePickerController *p = [UIImagePickerController new]; p.delegate = self; p.allowsEditing = YES;
   [self presentViewController:p animated:YES completion:nil];
@@ -1256,6 +1356,10 @@ static SongsVC *Group(NSString *key, NSString *value);
 }
 @end
 static SongsVC *Songs(NSString *title, NSArray *(^source)(NSString *)) { SongsVC *v = [SongsVC new]; v.title = title; v.source = source; v.header = ![@[@"Songs", @"Search", @"Recently Added"] containsObject:title]; return v; }
+static NSArray *HomeKeys(void) {
+  NSArray *all = @[@"Continue listening", @"Recently played", @"Quick play", @"Recently added", @"Playlists"];
+  NSArray *saved = [D arrayForKey:@"homeorder"]; return saved.count == all.count ? saved : all;
+}
 static SongsVC *Group(NSString *key, NSString *value) {
   SongsVC *v = Songs(value, ^(NSString *q) { return [Library filteredArrayUsingPredicate:Match(key, value)]; });
   v.header = YES; v.album = [key isEqual:@"album"]; v.person = [key isEqual:@"artist"]; return v;
@@ -1290,6 +1394,7 @@ static SongsVC *Group(NSString *key, NSString *value) {
 - (void)viewDidLoad { [super viewDidLoad]; [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:@"lib" object:nil]; }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i { return [self.kind isEqual:@"Playlists"] ? 68 : 44; }
 - (void)tile:(UIButton *)b { Push(self, taps[b.tag]); }
+- (void)settings { UIViewController *v = [NSClassFromString(@"SettingsVC") new]; v.title = @"Settings"; Push(self, v); }
 - (CGFloat)section:(NSString *)title items:(NSArray *)items in:(UIView *)box y:(CGFloat)y {
   UILabel *h = InkLabel(CGRectMake(14, y+16, 290, 30)); h.text = title; h.font = [OMFont bold:22]; [box addSubview:h];
   y += 56;
@@ -1333,6 +1438,7 @@ static SongsVC *Group(NSString *key, NSString *value) {
   [super viewWillAppear:a];
   [self refresh];
 }
+
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return rows.count; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   UITableViewCell *c = [[OMCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -1382,18 +1488,29 @@ static SongsVC *Group(NSString *key, NSString *value) {
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self.tableView reloadData]; }
 - (void)add { FolderVC *v = [FolderVC new]; v.path = @"/var/mobile"; Push(self, v); }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return [D arrayForKey:@"folders"].count; }
+- (NSArray *)inside:(NSString *)p {
+  NSString *prefix = [p stringByAppendingString:@"/"];
+  return [Library filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *x, NSDictionary *b) { return [[x[@"url"] path] hasPrefix:prefix]; }]];
+}
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i { return 64; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   UITableViewCell *c = [[OMCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
   NSString *p = [D arrayForKey:@"folders"][i.row];
-  c.textLabel.text = p.lastPathComponent; c.detailTextLabel.text = p;
-  if (![[D arrayForKey:@"off"] containsObject:p]) c.accessoryType = UITableViewCellAccessoryCheckmark;
+  c.textLabel.text = p.lastPathComponent; c.detailTextLabel.text = [NSString stringWithFormat:@"%lu tracks · %@", (unsigned long)[self inside:p].count, p];
+  c.imageView.image = Icon(@"folder", 30);
+  UISwitch *w = [UISwitch new]; w.on = ![[D arrayForKey:@"off"] containsObject:p]; w.tag = i.row; [w addTarget:self action:@selector(flip:) forControlEvents:UIControlEventValueChanged]; c.accessoryView = w;
   return c;
 }
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
-  NSString *p = [D arrayForKey:@"folders"][i.row];
+- (void)flip:(UISwitch *)w {
+  NSString *p = [D arrayForKey:@"folders"][w.tag];
   NSMutableArray *off = [[D arrayForKey:@"off"] ?: @[] mutableCopy];
-  if ([off containsObject:p]) [off removeObject:p]; else [off addObject:p];
-  [D setObject:off forKey:@"off"]; [t reloadData]; Scan(NO);
+  if (w.on) [off removeObject:p]; else [off addObject:p];
+  [D setObject:off forKey:@"off"]; Scan(NO);
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
+  [t deselectRowAtIndexPath:i animated:YES];
+  NSString *p = [D arrayForKey:@"folders"][i.row];
+  Push(self, Songs(p.lastPathComponent, ^(NSString *q) { return [self inside:p]; }));
 }
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)e forRowAtIndexPath:(NSIndexPath *)i {
   NSMutableArray *f = [[D arrayForKey:@"folders"] mutableCopy]; [f removeObjectAtIndex:i.row];
@@ -1477,6 +1594,74 @@ static void Open(UIViewController *from, NSString *n) {
 
 static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanization", @"Disable Romanization"]; }
 
+@interface HomeEditVC : UITableViewController
+@end
+@implementation HomeEditVC { NSMutableArray *keys; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Edit Home"; keys = [HomeKeys() mutableCopy]; self.tableView.editing = YES; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return keys.count; }
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
+  UITableViewCell *c = [[OMCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+  c.textLabel.text = keys[i.row];
+  UISwitch *w = [UISwitch new]; w.on = ![[D arrayForKey:@"homeoff"] containsObject:keys[i.row]]; w.accessibilityLabel = keys[i.row];
+  [w addTarget:self action:@selector(flip:) forControlEvents:UIControlEventValueChanged]; c.editingAccessoryView = w; return c;
+}
+- (void)flip:(UISwitch *)w {
+  NSMutableArray *off = [[D arrayForKey:@"homeoff"] ?: @[] mutableCopy];
+  if (w.on) [off removeObject:w.accessibilityLabel]; else [off addObject:w.accessibilityLabel];
+  [D setObject:off forKey:@"homeoff"];
+}
+- (UITableViewCellEditingStyle)tableView:(UITableView *)t editingStyleForRowAtIndexPath:(NSIndexPath *)i { return UITableViewCellEditingStyleNone; }
+- (BOOL)tableView:(UITableView *)t shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)i { return NO; }
+- (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)i { return YES; }
+- (void)tableView:(UITableView *)t moveRowAtIndexPath:(NSIndexPath *)a toIndexPath:(NSIndexPath *)b {
+  NSString *k = keys[a.row]; [keys removeObjectAtIndex:a.row]; [keys insertObject:k atIndex:b.row]; [D setObject:keys forKey:@"homeorder"];
+}
+@end
+
+@interface HomeVC : UITableViewController
+@end
+@implementation HomeVC { NSMutableArray *taps; }
+- (void)viewDidLoad { [super viewDidLoad]; self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone; [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:@"lib" object:nil]; }
+- (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self refresh]; }
+- (void)tile:(UIButton *)b { void (^run)(void) = taps[b.tag]; run(); }
+- (void)edit { Push(self, [HomeEditVC new]); }
+- (void)refresh {
+  taps = [NSMutableArray array];
+  UIView *v = [UIView new]; CGFloat y = 0;
+  NSArray *recent = Tracks([D arrayForKey:@"recent"]);
+  NSDictionary *plays = [D dictionaryForKey:@"plays"];
+  NSArray *most = Tracks([[plays keysSortedByValueUsingSelector:@selector(compare:)] reverseObjectEnumerator].allObjects);
+  NSArray *added = [Library sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"added" ascending:NO]]];
+  for (NSString *k in HomeKeys()) {
+    if ([[D arrayForKey:@"homeoff"] containsObject:k]) continue;
+    BOOL lists = [k isEqual:@"Playlists"];
+    NSArray *items = lists ? [Playlists().allKeys sortedArrayUsingSelector:@selector(compare:)] : [k isEqual:@"Continue listening"] ? [recent subarrayWithRange:NSMakeRange(0, MIN(recent.count, 1))] : [k isEqual:@"Recently played"] ? recent : [k isEqual:@"Quick play"] ? most : added;
+    if (!items.count) continue;
+    UILabel *h = InkLabel(CGRectMake(14, y+12, 292, 28)); h.text = k; h.font = [OMFont bold:20]; [v addSubview:h];
+    UIScrollView *sc = [[UIScrollView alloc] initWithFrame:CGRectMake(0, y+46, 320, 160)]; [v addSubview:sc];
+    NSUInteger n = MIN(items.count, 12); sc.contentSize = CGSizeMake(14+n*134, 160);
+    for (NSUInteger i = 0; i < n; i++) {
+      id x = items[i];
+      UIButton *b = Button(sc, @"", 1, CGRectMake(14+i*134, 0, 122, 150), self, @selector(tile:)); b.tag = taps.count;
+      UIImageView *c = Cover(CGRectMake(0, 0, 122, 122)); c.image = lists ? PlaylistArt(x, Tracks(Playlists()[x])) : Art(x); [b addSubview:c];
+      UILabel *l = InkLabel(CGRectMake(0, 126, 122, 20)); l.text = lists ? x : x[@"title"]; l.font = [OMFont plain:13]; [b addSubview:l];
+      if (lists) [taps addObject:^{ Push(self, Songs(x, ^(NSString *q) { return Tracks(Playlists()[x]); })); }];
+      else [taps addObject:^{ [[Player shared] play:items at:i]; }];
+    }
+    y += 208;
+  }
+  Button(v, @"Edit Home", 16, CGRectMake(90, y+10, 140, 36), self, @selector(edit));
+  v.frame = CGRectMake(0, 0, 320, y+180); self.tableView.tableHeaderView = v;
+}
+@end
+
+// Settings rows drawn as rounded cards.
+@interface RoundCell : OMCell
+@end
+@implementation RoundCell
+- (void)setFrame:(CGRect)f { f.origin.x += 12; f.size.width -= 24; [super setFrame:f]; }
+@end
+
 @interface SettingsVC : UITableViewController <UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @end
 @implementation SettingsVC
@@ -1484,32 +1669,32 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
 - (void)viewDidLoad { [super viewDidLoad]; self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, 72)]; [[NSNotificationCenter defaultCenter] addObserver:self.tableView selector:@selector(reloadData) name:@"lib" object:nil]; }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self.tableView reloadData]; }
 - (NSString *)photo { return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"openmusic-profile.jpg"]; }
-- (NSArray *)menu { return @[@[@"Media library access", @"Add music folder", @"Music folders", @"Rescan library", @"Force rescan (rebuild cache)", @"Remove all folders"], @[@"Theme", @"Accent color", @"Auto theme style", @"Custom theme colors", @"Animated background", @"Romanization", @"Use system font"], @[@"ListenBrainz", @"Last.fm API key and secret", @"Last.fm login", @"Libre.fm login"]]; }
+- (NSArray *)menu { return @[@[@"Media library access", @"Add music folder", @"Music folders", @"Rescan library", @"Force rescan (rebuild cache)", @"Remove all folders"], @[@"Theme", @"Accent color", @"Auto theme style", @"Custom theme colors", @"Animated background", @"Romanization", @"Use system font", @"Navigation bar", @"Profile picture opens Settings", @"Now playing pill", @"Hide headers", @"Hide Home tab", @"Hide volume bar"], @[@"ListenBrainz", @"Last.fm API key and secret", @"Last.fm login", @"Libre.fm login"]]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 6; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s < 2 || s == 5 ? 1 : [[self menu][s-2] count]; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[@"Profile", @"Your collection", @"Library", @"Appearance", @"Playback", @"About"][s]; }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i { return i.section == 0 ? 80 : i.section == 1 ? 196 : i.section == 5 ? 190 : 44; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
-  UITableViewCell *c = [[OMCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+  UITableViewCell *c = [[RoundCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
   c.backgroundColor = Theme() == 0 ? [UIColor whiteColor] : CardColor();
   if (i.section == 0) {
     UIImageView *v = Cover(CGRectMake(14, 10, 60, 60)); v.image = [UIImage imageWithContentsOfFile:[self photo]]; v.layer.cornerRadius = 30; [c.contentView addSubview:v];
-    UILabel *l = InkLabel(CGRectMake(88, 16, 200, 26)); l.text = [D stringForKey:@"name"] ?: @"Your name"; l.font = [OMFont bold:19]; [c.contentView addSubview:l];
-    UILabel *e = InkLabel(CGRectMake(88, 42, 200, 20)); e.text = @"Tap to edit"; e.textColor = [UIColor grayColor]; e.font = [OMFont plain:13]; [c.contentView addSubview:e];
+    UILabel *l = InkLabel(CGRectMake(88, 26, 180, 28)); l.text = [D stringForKey:@"name"] ?: @"Your name"; l.font = [OMFont bold:20]; [c.contentView addSubview:l];
+    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
   } else if (i.section == 1) {
     NSMutableSet *genres = [NSMutableSet set]; NSUInteger loved = [[D arrayForKey:@"loved"] count];
     for (NSDictionary *x in Library) if (x[@"genre"]) [genres addObject:x[@"genre"]];
     NSArray *n = @[@[@"Songs", @(Library.count)], @[@"Albums", @(Names(@"album").count)], @[@"Genres", @(genres.count)], @[@"Loved", @(loved)], @[@"Playlists", @(Playlists().count)], @[@"Artists", @(Names(@"artist").count)]];
     for (int k = 0; k < 6; k++) {
-      UILabel *big = InkLabel(CGRectMake(18+(k%2)*150, 12+(k/2)*60, 130, 28)); big.font = [OMFont bold:22];
+      UILabel *big = InkLabel(CGRectMake(18+(k%2)*142, 12+(k/2)*60, 130, 28)); big.font = [OMFont bold:22];
       big.text = [NSNumberFormatter localizedStringFromNumber:n[k][1] numberStyle:NSNumberFormatterDecimalStyle];
-      UILabel *small = InkLabel(CGRectMake(18+(k%2)*150, 40+(k/2)*60, 130, 18)); small.text = n[k][0]; small.textColor = [UIColor grayColor]; small.font = [OMFont plain:13];
+      UILabel *small = InkLabel(CGRectMake(18+(k%2)*142, 40+(k/2)*60, 130, 18)); small.text = n[k][0]; small.textColor = [UIColor grayColor]; small.font = [OMFont plain:13];
       [c.contentView addSubview:big]; [c.contentView addSubview:small];
     }
     c.selectionStyle = UITableViewCellSelectionStyleNone;
   } else if (i.section == 5) {
     NSArray *about = @[@[@"OpenMusic", @20], @[@"Version 1.0", @13], @[@"Developer: evergreenpro", @13],
-      @[@"A modern music player for old iPhones. Your own music, lyrics, playlists and scrobbling, because good hardware deserves good software long after everyone else moves on.", @14]];
+      @[@"The fully fledged modern music player for old iPhones. Your own music, lyrics, playlists and scrobbling.", @14]];
     CGFloat y = 12;
     for (int k = 0; k < 4; k++) {
       CGFloat h = k == 3 ? 88 : k == 0 ? 26 : 20;
@@ -1520,16 +1705,27 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
     }
     c.selectionStyle = UITableViewCellSelectionStyleNone;
   } else {
-    c.textLabel.text = [self menu][i.section-2][i.row]; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    c.textLabel.text = [self menu][i.section-2][i.row]; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.textLabel.adjustsFontSizeToFitWidth = YES;
+    c.imageView.image = Icon(@[@"folder", @"settings", @"play"][i.section-2], 24); c.imageView.tintColor = RGB((int[]){0x5ab0f5, 0xbf6bd0, 0x7c87d6}[i.section-2]);
     if (i.section == 3 && i.row < 2) c.detailTextLabel.text = i.row ? AccentNames()[MIN(MAX([D integerForKey:@"accent"], 0), 7)] : ThemeNames()[[D objectForKey:@"theme"] ? [D integerForKey:@"theme"] : Theme()];
     if (i.section == 3 && i.row == 2) c.detailTextLabel.text = @[@"Light", @"Neutral", @"Dark"][[D objectForKey:@"autostyle"] ? [D integerForKey:@"autostyle"] : 1];
     if (i.section == 3 && i.row == 4) c.detailTextLabel.text = [D boolForKey:@"animated"] ? @"On" : @"Off";
     if (i.section == 3 && i.row == 5) c.detailTextLabel.text = @[@"Both", @"Only", @"Off"][MIN(MAX([D integerForKey:@"roman"], 0), 2)];
     if (i.section == 3 && i.row == 6) c.detailTextLabel.text = [D boolForKey:@"sysfont"] ? @"On" : @"Off";
+    if (i.section == 3 && i.row >= 10) { c.detailTextLabel.text = [D boolForKey:@[@"hidehead", @"nohome", @"novol"][i.row-10]] ? @"On" : @"Off"; c.textLabel.adjustsFontSizeToFitWidth = YES; }
+    else if (i.section == 3 && i.row >= 7) {
+      c.detailTextLabel.text = i.row == 7 ? @[@"Floating", @"Normal", @"Curved"][[D integerForKey:@"barstyle"]] : i.row == 8 ? ([D boolForKey:@"avatar"] ? @"On" : @"Off") : ([D integerForKey:@"barstyle"] && [D integerForKey:@"pillstyle"] ? @"Normal" : @"Floating");
+      c.textLabel.adjustsFontSizeToFitWidth = YES;
+    }
   }
   return c;
 }
 - (void)tableView:(UITableView *)t willDisplayHeaderView:(UIView *)v forSection:(NSInteger)s { ((UITableViewHeaderFooterView *)v).textLabel.font = [OMFont plain:13]; }
+- (void)tableView:(UITableView *)t willDisplayCell:(UITableViewCell *)c forRowAtIndexPath:(NSIndexPath *)i {
+  UIRectCorner k = 0; if (!i.row) k |= UIRectCornerTopLeft|UIRectCornerTopRight;
+  if (i.row == [t numberOfRowsInSection:i.section]-1) k |= UIRectCornerBottomLeft|UIRectCornerBottomRight;
+  CAShapeLayer *m = [CAShapeLayer layer]; m.path = [UIBezierPath bezierPathWithRoundedRect:c.bounds byRoundingCorners:k cornerRadii:CGSizeMake(18, 18)].CGPath; c.layer.mask = m;
+}
 - (void)rebuild { [(id)[UIApplication sharedApplication].delegate performSelector:@selector(build)]; }
 - (void)ask:(NSString *)title fields:(NSArray *)hints done:(void (^)(NSString *, NSString *))done {
   UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
@@ -1576,6 +1772,10 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   else if ([n isEqual:@"Animated background"]) { [D setBool:![D boolForKey:@"animated"] forKey:@"animated"]; [t reloadData]; }
   else if ([n isEqual:@"Romanization"]) Sheet(self, n, RomanModes(), ^(NSString *x) { [D setInteger:[RomanModes() indexOfObject:x] forKey:@"roman"]; [t reloadData]; });
   else if ([n isEqual:@"Use system font"]) { [D setBool:![D boolForKey:@"sysfont"] forKey:@"sysfont"]; [self rebuild]; }
+  else if ([n hasPrefix:@"Profile picture"]) { [D setBool:![D boolForKey:@"avatar"] forKey:@"avatar"]; [self rebuild]; }
+  else if ([n isEqual:@"Navigation bar"]) Sheet(self, n, @[@"Floating", @"Normal", @"Curved"], ^(NSString *x) { [D setInteger:[@[@"Floating", @"Normal", @"Curved"] indexOfObject:x] forKey:@"barstyle"]; [self rebuild]; });
+  else if ([n isEqual:@"Now playing pill", @"Hide headers", @"Hide Home tab", @"Hide volume bar"]) { if (![D integerForKey:@"barstyle"]) Toast(@"Choose Normal or Curved navigation first"); else { [D setInteger:![D integerForKey:@"pillstyle"] forKey:@"pillstyle"]; [self rebuild]; } }
+  else if ([n hasPrefix:@"Hide"]) { NSString *k = [n isEqual:@"Hide headers"] ? @"hidehead" : [n isEqual:@"Hide Home tab"] ? @"nohome" : @"novol"; [D setBool:![D boolForKey:k] forKey:k]; [self rebuild]; }
   else if ([n isEqual:@"ListenBrainz"]) Push(self, [LBVC new]);
   else if ([n hasPrefix:@"Last.fm API"]) [self ask:n fields:@[@"API key", @"Shared secret"] done:^(NSString *one, NSString *two) { [D setObject:one forKey:@"key"]; [D setObject:two forKey:@"secret"]; }];
   else {
@@ -1604,16 +1804,25 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   [UISearchBar appearance].barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault;
   SongsVC *search = Songs(@"Search", ^(NSString *q) { return [Library filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"title CONTAINS[cd] %@ OR artist CONTAINS[cd] %@ OR album CONTAINS[cd] %@", q, q, q]]; });
   search.search = YES;
+  HomeVC *home = [HomeVC new]; home.title = @"Home";
   MenuVC *lib = [MenuVC new]; lib.title = @"Library";
   SettingsVC *set = [SettingsVC new]; set.title = @"Settings";
   NSMutableArray *tabs = [NSMutableArray array];
-  for (UIViewController *v in @[lib, search, set]) [tabs addObject:[[UINavigationController alloc] initWithRootViewController:v]];
+  NSMutableArray *roots = [NSMutableArray arrayWithObjects:lib, search, nil];
+  if (![D boolForKey:@"nohome"]) [roots insertObject:home atIndex:0];
+  if (![D boolForKey:@"avatar"]) [roots addObject:set];
+  for (UIViewController *v in roots) { UINavigationController *nc = [[UINavigationController alloc] initWithRootViewController:v]; nc.delegate = (id<UINavigationControllerDelegate>)self; [tabs addObject:nc]; }
   UITabBarController *tc = [UITabBarController new]; tc.viewControllers = tabs;
   self.window.tintColor = Accent();
-  tc.selectedIndex = [self.window.rootViewController isKindOfClass:[UITabBarController class]] ? ((UITabBarController *)self.window.rootViewController).selectedIndex : 0;
+  NSUInteger was = [self.window.rootViewController isKindOfClass:[UITabBarController class]] ? ((UITabBarController *)self.window.rootViewController).selectedIndex : 0;
+  tc.selectedIndex = was < tabs.count ? was : 0;
+  for (UINavigationController *n in tabs) n.navigationBar.barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault; // light clock on dark themes
   self.window.rootViewController = tc;
-  NSArray *icons = @[@"library", @"search", @"settings"];
-  for (int i = 0; i < 3; i++) ((UIViewController *)tabs[i]).tabBarItem = [[UITabBarItem alloc] initWithTitle:@[@"Library", @"Search", @"Settings"][i] image:Icon(icons[i], 25) tag:i];
+  for (UINavigationController *nc in tabs) {
+    UIViewController *v = nc.viewControllers[0];
+    NSString *name = v == home ? @"Home" : v == lib ? @"Library" : v == search ? @"Search" : @"Settings";
+    v.tabBarItem = [[UITabBarItem alloc] initWithTitle:name image:Icon(v == home ? @"home" : v == lib ? @"library" : v == search ? @"search" : @"settings", 25) tag:0];
+  }
   for (NSNumber *dir in @[@(UISwipeGestureRecognizerDirectionLeft), @(UISwipeGestureRecognizerDirectionRight)]) {
     UISwipeGestureRecognizer *sw = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipe:)];
     sw.direction = dir.integerValue; sw.delegate = (id<UIGestureRecognizerDelegate>)self; [tc.view addGestureRecognizer:sw];
@@ -1622,6 +1831,23 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(tintFromCover) name:@"track" object:nil];
 }
 - (void)upload { FlushScrobbles(); }
+- (void)navigationController:(UINavigationController *)n willShowViewController:(UIViewController *)v animated:(BOOL)a {
+  BOOL root = v == n.viewControllers.firstObject, avatar = [D boolForKey:@"avatar"];
+  [n setNavigationBarHidden:root && !avatar && [D boolForKey:@"hidehead"] animated:a];
+  if (!root || !avatar) return;
+  UILabel *l = InkLabel(CGRectMake(0, 0, 200, 34)); l.text = v.tabBarItem.title; l.font = [OMFont bold:24];
+  v.navigationItem.titleView = [UIView new]; v.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:l];
+  UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom]; b.frame = CGRectMake(0, 0, 32, 32); b.layer.cornerRadius = 16; b.clipsToBounds = YES;
+  UIImage *photo = [UIImage imageWithContentsOfFile:PhotoPath()];
+  if (photo) [b setImage:photo forState:UIControlStateNormal];
+  else { b.backgroundColor = Accent(); [b setTitle:[[([D stringForKey:@"name"] ?: @"O") substringToIndex:1] uppercaseString] forState:UIControlStateNormal]; }
+  [b addTarget:self action:@selector(profile) forControlEvents:UIControlEventTouchUpInside];
+  v.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:b];
+}
+- (void)profile {
+  SettingsVC *v = [SettingsVC new]; v.title = @"Settings";
+  [(UINavigationController *)((UITabBarController *)self.window.rootViewController).selectedViewController pushViewController:v animated:YES];
+}
 - (void)resume { [[Player shared] restore]; }
 - (void)applicationDidEnterBackground:(UIApplication *)a { [[Player shared] save]; [D synchronize]; }
 - (void)applicationWillTerminate:(UIApplication *)a { [[Player shared] save]; [D synchronize]; }
@@ -1631,7 +1857,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   UITabBarController *tc = (UITabBarController *)self.window.rootViewController;
   tc.tabBar.barTintColor = Paper();
   for (UINavigationController *n in tc.viewControllers) {
-    n.navigationBar.barTintColor = Paper(); n.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName: Ink(), NSFontAttributeName: [OMFont bold:17]};
+    n.navigationBar.barTintColor = Paper(); n.navigationBar.barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault; n.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName: Ink(), NSFontAttributeName: [OMFont bold:17]};
     for (UIViewController *v in n.viewControllers) {
       if ([v isKindOfClass:[UITableViewController class]]) { UITableView *t = ((UITableViewController *)v).tableView; t.backgroundColor = Paper(); [t reloadData]; }
       if ([v isKindOfClass:[UICollectionViewController class]]) { UICollectionView *c = ((UICollectionViewController *)v).collectionView; c.backgroundColor = Paper(); [c reloadData]; }

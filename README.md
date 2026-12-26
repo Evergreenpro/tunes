@@ -14,3 +14,8 @@ Open the repo's Actions tab, wait for "build", download OpenMusic-deb, unzip it.
 ## Install
 Copy the .deb to the iPhone and open it in Filza > Install,
 or: scp it over, then `dpkg -i file.deb` as root.
+
+## Screenshots
+Add them as Resources/preview1.png to preview6.png.
+
+<img src="Resources/preview1.png" width="200"> <img src="Resources/preview2.png" width="200"> <img src="Resources/preview3.png" width="200"> <img src="Resources/preview4.png" width="200"> <img src="Resources/preview5.png" width="200"> <img src="Resources/preview6.png" width="200"> 
