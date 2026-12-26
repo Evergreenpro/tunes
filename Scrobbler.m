@@ -52,7 +52,7 @@ static void Post(NSString *type, NSArray *listens, void (^done)(NSDictionary *, 
 static NSDictionary *Meta(NSDictionary *s) {
   NSMutableDictionary *m = [@{@"artist_name": s[@"artist"], @"track_name": s[@"title"]} mutableCopy];
   if (![s[@"album"] isEqual:@"Unknown Album"]) m[@"release_name"] = s[@"album"];
-  NSMutableDictionary *extra = [@{@"media_player": @"OpenMusic", @"submission_client": @"OpenMusic", @"submission_client_version": @"0.3"} mutableCopy];
+  NSMutableDictionary *extra = [@{@"media_player": @"OpenMusic", @"submission_client": @"OpenMusic", @"submission_client_version": @"1.0"} mutableCopy];
   if ([s[@"ms"] longLongValue] > 0) extra[@"duration_ms"] = @([s[@"ms"] longLongValue]);
   m[@"additional_info"] = extra; return m;
 }

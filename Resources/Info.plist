@@ -5,7 +5,8 @@
 <key>CFBundleDisplayName</key><string>OpenMusic</string>
 <key>CFBundleName</key><string>OpenMusic</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>0.1</string>
+<key>CFBundleVersion</key><string>1.0</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSRequiresIPhoneOS</key><true/>
 <key>UILaunchStoryboardName</key><string></string>
 <key>UILaunchImages</key><array><dict><key>UILaunchImageName</key><string>Default-568h</string><key>UILaunchImageSize</key><string>{320, 568}</string><key>UILaunchImageMinimumOSVersion</key><string>7.0</string></dict></array>
