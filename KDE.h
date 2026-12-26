@@ -8,3 +8,4 @@ void KDEAnnounce(void);           // look for devices now
 NSArray *KDEDevices(void);        // @{id, name, paired, code, incoming, waiting}
 void KDEPair(NSString *ident, BOOL yes); // ask, accept (yes) or reject/unpair (no)
 NSString *KDEStatus(void);
+void KDECover(NSData *(^art)(void)); // JPEG of the current cover

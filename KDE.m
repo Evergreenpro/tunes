@@ -21,6 +21,11 @@
 
 static NSDictionary *(^StateBlock)(void);
 static void (^CommandBlock)(NSString *, double);
+static NSData *(^CoverBlock)(void);
+static SecIdentityRef Identity(void);
+static OSStatus Read(SSLConnectionRef c, void *data, size_t *len);
+static OSStatus Write(SSLConnectionRef c, const void *data, size_t *len);
+static BOOL Wait(int fd, BOOL write, int ms);
 static int Server = -1;
 static NSString *Status = @"Off";
 static NSTimer *Beacon;
@@ -60,10 +65,12 @@ static SecIdentityRef FindIdentity(NSData *cert) {
   if (all) CFRelease(all);
   return found;
 }
-static SecIdentityRef Identity(void) {
+static SecIdentityRef MakeIdentity(void) {
   static SecIdentityRef id_; if (id_) return id_;
   NSData *saved = [D dataForKey:@"kdecert"];
   if (saved && (id_ = FindIdentity(saved))) return id_;
+  // remove leftovers from an earlier try, or the keychain calls the new one a duplicate
+  for (id cls in @[(__bridge id)kSecClassCertificate, (__bridge id)kSecClassKey]) SecItemDelete((__bridge CFDictionaryRef)@{(__bridge id)kSecClass: cls});
   SecKeyRef pub = NULL, priv = NULL;
   NSDictionary *params = @{(__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA, (__bridge id)kSecAttrKeySizeInBits: @2048,
     (__bridge id)kSecPrivateKeyAttrs: @{(__bridge id)kSecAttrIsPermanent: @YES, (__bridge id)kSecAttrApplicationTag: [@"openmusic.kde" dataUsingEncoding:NSUTF8StringEncoding], (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlock}};
@@ -84,10 +91,15 @@ static SecIdentityRef Identity(void) {
   if (!c) { Status = @"Certificate was rejected"; return NULL; }
   e = SecItemAdd((__bridge CFDictionaryRef)@{(__bridge id)kSecClass: (__bridge id)kSecClassCertificate, (__bridge id)kSecValueRef: (__bridge id)c, (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlock}, NULL);
   CFRelease(c); CFRelease(pub); CFRelease(priv);
-  [D setObject:cert forKey:@"kdecert"];
+  [D setObject:cert forKey:@"kdecert"]; [D synchronize];
   id_ = FindIdentity(cert);
   if (!id_) Status = [NSString stringWithFormat:@"Keychain refused the certificate (%d)", (int)e];
   return id_;
+}
+// One at a time: two connections must not both create it.
+static SecIdentityRef Identity(void) {
+  static dispatch_queue_t q; static dispatch_once_t once; dispatch_once(&once, ^{ q = dispatch_queue_create("kde.id", NULL); });
+  __block SecIdentityRef i; dispatch_sync(q, ^{ i = MakeIdentity(); }); return i;
 }
 // The public key block (SubjectPublicKeyInfo) inside a certificate.
 static NSData *SPKI(NSData *cert) {
@@ -133,6 +145,40 @@ static void Trust(KDELink *l, BOOL yes) {
   [D setObject:m forKey:@"kdepaired"]; [D synchronize];
   l.waiting = l.incoming = NO; l.code = nil; Changed();
 }
+// The cover goes over its own short TLS connection: we listen, the computer fetches.
+static void SendCover(KDELink *l, NSString *url, NSData *img) {
+  int s = socket(AF_INET, SOCK_STREAM, 0), yes = 1, port; setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+  struct sockaddr_in a = {0}; a.sin_len = sizeof(a); a.sin_family = AF_INET;
+  for (port = 1739; port <= 1764; port++) { a.sin_port = htons(port); if (!bind(s, (struct sockaddr *)&a, sizeof(a))) break; }
+  if (port > 1764 || listen(s, 1)) { close(s); return; }
+  NSMutableData *p = [[NSJSONSerialization dataWithJSONObject:@{@"id": @((long long)([NSDate date].timeIntervalSince1970*1000)), @"type": @"kdeconnect.mpris",
+    @"body": @{@"player": @"OpenMusic", @"transferringAlbumArt": @YES, @"albumArtUrl": url}, @"payloadSize": @(img.length), @"payloadTransferInfo": @{@"port": @(port)}} options:0 error:nil] mutableCopy];
+  [p appendBytes:"\n" length:1]; Send(l, p);
+  dispatch_async(dispatch_get_global_queue(0, 0), ^{
+    int c = Wait(s, NO, 10000) ? accept(s, NULL, NULL) : -1; close(s);
+    SecIdentityRef me = Identity();
+    if (c < 0 || !me) { if (c >= 0) close(c); return; }
+    int one = 1; setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)); fcntl(c, F_SETFL, O_NONBLOCK);
+    SSLContextRef ssl = SSLCreateContext(NULL, kSSLServerSide, kSSLStreamType);
+    SSLSetIOFuncs(ssl, Read, Write); SSLSetConnection(ssl, (SSLConnectionRef)(intptr_t)c);
+    SSLSetProtocolVersionMin(ssl, kTLSProtocol12); SSLSetCertificate(ssl, (__bridge CFArrayRef)@[(__bridge id)me]);
+    SSLSetClientSideAuthenticate(ssl, kAlwaysAuthenticate); SSLSetSessionOption(ssl, kSSLSessionOptionBreakOnClientAuth, true);
+    OSStatus e; int tries = 0; BOOL trusted = NO;
+    do {
+      e = SSLHandshake(ssl);
+      if (e == errSSLWouldBlock) Wait(c, NO, 200);
+      if (e == errSSLPeerAuthCompleted) {
+        SecTrustRef tr = NULL; SSLCopyPeerTrust(ssl, &tr);
+        if (tr && SecTrustGetCertificateCount(tr)) trusted = [CFBridgingRelease(SecCertificateCopyData(SecTrustGetCertificateAtIndex(tr, 0))) isEqual:l.cert];
+        if (tr) CFRelease(tr);
+        if (!trusted) break; // only the paired computer gets the picture
+      }
+    } while ((e == errSSLWouldBlock || e == errSSLPeerAuthCompleted) && ++tries < 100);
+    size_t done = 0, all = 0;
+    while (!e && trusted && all < img.length) { if (SSLWrite(ssl, (const char *)img.bytes + all, img.length - all, &done) || !done) break; all += done; }
+    SSLClose(ssl); CFRelease(ssl); close(c);
+  });
+}
 static void SendState(KDELink *l) {
   dispatch_async(dispatch_get_main_queue(), ^{
     NSDictionary *s = StateBlock ? StateBlock() : nil;
@@ -150,7 +196,9 @@ static void Incoming(KDELink *l, NSDictionary *p) {
     return;
   }
   if (!Paired(l.ident) || ![type isEqual:@"kdeconnect.mpris.request"]) return; // nothing works before pairing
-  if ([b[@"requestPlayerList"] boolValue]) Send(l, Packet(@"kdeconnect.mpris", @{@"playerList": @[@"OpenMusic"], @"supportAlbumArtPayload": @NO}));
+  if ([b[@"requestPlayerList"] boolValue]) Send(l, Packet(@"kdeconnect.mpris", @{@"playerList": @[@"OpenMusic"], @"supportAlbumArtPayload": @YES}));
+  NSString *wanted = [b[@"albumArtUrl"] isKindOfClass:[NSString class]] ? b[@"albumArtUrl"] : nil;
+  if (wanted) { dispatch_async(dispatch_get_main_queue(), ^{ NSData *img = CoverBlock ? CoverBlock() : nil; if (img && [StateBlock()[@"albumArtUrl"] isEqual:wanted]) SendCover(l, wanted, img); }); return; }
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!CommandBlock) return;
     if ([b[@"action"] isKindOfClass:[NSString class]]) CommandBlock(b[@"action"], 0);
@@ -278,6 +326,7 @@ void KDESetEnabled(BOOL on) {
   Beacon = [NSTimer scheduledTimerWithTimeInterval:8 target:[KDETick class] selector:@selector(beat) userInfo:nil repeats:YES];
   KDEAnnounce(); Changed();
 }
+void KDECover(NSData *(^art)(void)) { CoverBlock = [art copy]; }
 void KDEHandlers(NSDictionary *(^state)(void), void (^command)(NSString *, double)) { StateBlock = [state copy]; CommandBlock = [command copy]; }
 static NSArray *All(void) { Q(); __block NSArray *a; dispatch_sync(Q(), ^{ a = [Links copy]; }); return a; }
 void KDEPublish(void) { for (KDELink *l in All()) if (Paired(l.ident)) SendState(l); }

@@ -9,7 +9,7 @@ static void AddTag(NSMutableDictionary *t, const char *c, NSUInteger n) {
   NSRange r = [s rangeOfString:@"="];
   if (!s || r.location == NSNotFound) return;
   NSString *k = [s substringToIndex:r.location].lowercaseString;
-  if ([@[@"title", @"artist", @"album", @"genre", @"lyrics", @"unsyncedlyrics"] containsObject:k]) t[[k isEqual:@"unsyncedlyrics"] ? @"lyrics" : k] = [s substringFromIndex:r.location + 1];
+  if ([@[@"title", @"artist", @"album", @"genre", @"tracknumber", @"discnumber", @"date", @"lyrics", @"unsyncedlyrics"] containsObject:k]) t[[k isEqual:@"unsyncedlyrics"] ? @"lyrics" : k] = [s substringFromIndex:r.location + 1];
 }
 static void FlacMeta(void *u, drflac_metadata *m) {
   if (m->type == DRFLAC_METADATA_BLOCK_TYPE_PICTURE) { ((__bridge NSMutableDictionary *)u)[@"art"] = [NSData dataWithBytes:m->data.picture.pPictureData length:m->data.picture.pictureDataSize]; return; }
@@ -46,9 +46,19 @@ NSDictionary *TrackFromFile(NSString *path) {
       if ([m.commonKey isEqual:@"type"] && m.stringValue) t[@"genre"] = m.stringValue;
       if ([m.commonKey isEqual:@"artwork"] && m.dataValue) t[@"art"] = m.dataValue;
     }
+    for (NSString *fmt in a.availableMetadataFormats) for (AVMetadataItem *m in [a metadataForFormat:fmt]) {
+      NSString *k = [m.identifier componentsSeparatedByString:@"/"].lastObject;
+      NSString *to = [@[@"trkn", @"TRCK"] containsObject:k] ? @"tracknumber" : [@[@"disk", @"TPOS"] containsObject:k] ? @"discnumber" : [@[@"%A9day", @"TDRC", @"TYER"] containsObject:k] ? @"date" : nil;
+      if (!to) continue;
+      NSString *v = m.stringValue;
+      if (!v && m.dataValue.length >= 4) { const unsigned char *b = m.dataValue.bytes; v = [NSString stringWithFormat:@"%d", (b[2]<<8)|b[3]]; }
+      if (v) t[to] = v;
+    }
     double d = CMTimeGetSeconds(a.duration);
     if (d > 0) t[@"duration"] = @(d);
   }
+  if (t[@"tracknumber"]) t[@"no"] = t[@"tracknumber"];
+  if (t[@"discnumber"]) t[@"disc"] = t[@"discnumber"];
   return t;
 }
 static void Header(FILE *f, uint32_t rate, uint16_t ch, uint32_t bytes) {
