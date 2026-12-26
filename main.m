@@ -7,6 +7,7 @@
 #import "Audio.h"
 #import "Scrobbler.h"
 #import "Convert.h"
+#import "KDE.h"
 #define D [NSUserDefaults standardUserDefaults]
 static NSMutableArray *Library;
 static NSDictionary *OpenMusicLists;
@@ -1799,6 +1800,48 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
 - (void)setFrame:(CGRect)f { f.origin.x += 12; f.size.width -= 24; [super setFrame:f]; }
 @end
 
+@interface KDEVC : UITableViewController
+@end
+@implementation KDEVC
+- (instancetype)init { self = [super initWithStyle:UITableViewStyleGrouped]; self.title = @"KDE Connect"; return self; }
+- (void)viewDidLoad {
+  [super viewDidLoad]; self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, 130)];
+  [[NSNotificationCenter defaultCenter] addObserver:self.tableView selector:@selector(reloadData) name:@"kde" object:nil];
+  if ([D boolForKey:@"kde"]) KDEAnnounce();
+}
+- (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; self.tableView.backgroundColor = Paper(); [self.tableView reloadData]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 1 : KDEDevices().count + 1; }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s ? @"Devices" : nil; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+  return s ? @"Use the same Wi-Fi, and keep KDE Connect running on the computer. Controls work while OpenMusic is open or playing." : KDEStatus();
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
+  UITableViewCell *c = [[OMCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil]; c.backgroundColor = CardColor();
+  if (!i.section) {
+    c.textLabel.text = @"Media control"; UISwitch *w = [UISwitch new]; w.on = [D boolForKey:@"kde"]; [w addTarget:self action:@selector(flip:) forControlEvents:UIControlEventValueChanged]; c.accessoryView = w;
+  } else if (i.row == (NSInteger)KDEDevices().count) {
+    c.textLabel.text = @"Find devices"; c.textLabel.textColor = Accent();
+  } else {
+    NSDictionary *d = KDEDevices()[i.row];
+    c.textLabel.text = d[@"name"];
+    c.detailTextLabel.text = [d[@"paired"] boolValue] ? @"Paired · tap to unpair" : [d[@"incoming"] boolValue] ? [@"Wants to pair · code " stringByAppendingString:d[@"code"]] : [d[@"waiting"] boolValue] ? [@"Accept on the computer · code " stringByAppendingString:d[@"code"]] : @"Tap to pair";
+  }
+  return c;
+}
+- (void)flip:(UISwitch *)w { KDESetEnabled(w.on); }
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
+  [t deselectRowAtIndexPath:i animated:YES];
+  if (!i.section) return;
+  NSArray *all = KDEDevices();
+  if (i.row >= (NSInteger)all.count) { if (![D boolForKey:@"kde"]) KDESetEnabled(YES); else KDEAnnounce(); [t reloadData]; return; }
+  NSDictionary *d = all[i.row];
+  if ([d[@"paired"] boolValue]) Sheet(self, d[@"name"], @[@"Unpair"], ^(NSString *x) { KDEPair(d[@"id"], NO); });
+  else if ([d[@"incoming"] boolValue]) Sheet(self, [@"Code " stringByAppendingString:d[@"code"]], @[@"Accept", @"Reject"], ^(NSString *x) { KDEPair(d[@"id"], [x isEqual:@"Accept"]); });
+  else KDEPair(d[@"id"], YES);
+}
+@end
+
 @interface SettingsVC : UITableViewController <UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property NSString *page;
 @end
@@ -1816,7 +1859,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   if ([self.page isEqual:@"Appearance"]) return @[@[@"Theme", @[@"Theme", @"Accent color", @"Auto theme style", @"Custom theme colors", @"Use system font", @"Rim"]],
     @[@"Lyrics", @[@"Lyrics in Now Playing", @"Romanization", @"Word-by-word bounce", @"Progress bar in landscape"]],
     @[@"Navigation", @[@"Navigation bar", @"Now playing pill"]], @[@"Other", @[@"Hide volume bar", @"Hide Home tab", @"Profile on top", @"Hide headers"]]];
-  if ([self.page isEqual:@"Playback"]) return @[@[@"Scrobbling", @[@"ListenBrainz", @"Last.fm API key and secret", @"Last.fm login", @"Libre.fm login"]]];
+  if ([self.page isEqual:@"Playback"]) return @[@[@"Scrobbling", @[@"ListenBrainz", @"Last.fm API key and secret", @"Last.fm login", @"Libre.fm login"]], @[@"Remote control", @[@"KDE Connect"]]];
   return @[@[@"", @[@"profile"]], @[@"Your collection", @[@"stats"]], @[@"", @[@"Library", @"Appearance", @"Playback"]], @[@"About", @[@"about"]]];
 }
 // key, choices, default index
@@ -1912,6 +1955,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   else if ([n hasPrefix:@"Remove"]) { [D removeObjectForKey:@"folders"]; Scan(NO); }
   else if ([n isEqual:@"Custom theme colors"]) Push(self, [ColorsVC new]);
   else if ([n isEqual:@"ListenBrainz"]) Push(self, [LBVC new]);
+  else if ([n isEqual:@"KDE Connect"]) Push(self, [KDEVC new]);
   else if ([n hasPrefix:@"Last.fm API"]) [self ask:n fields:@[@"API key", @"Shared secret"] done:^(NSString *one, NSString *two) { [D setObject:one forKey:@"key"]; [D setObject:two forKey:@"secret"]; }];
   else {
     BOOL libre = [n hasPrefix:@"Libre"];
@@ -1976,6 +2020,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(tintFromCover) name:@"track" object:nil];
 }
 - (void)upload { FlushScrobbles(); }
+- (void)share { dispatch_async(dispatch_get_main_queue(), ^{ KDEPublish(); }); }
 - (void)navigationController:(UINavigationController *)n willShowViewController:(UIViewController *)v animated:(BOOL)a {
   BOOL root = v == n.viewControllers.firstObject, avatar = [D boolForKey:@"avatar"];
   [n setNavigationBarHidden:root && !avatar && [D boolForKey:@"hidehead"] animated:a];
@@ -2021,6 +2066,7 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   else if ([D integerForKey:@"accent"] == 7) self.window.tintColor = Accent();
 }
 - (void)applicationDidBecomeActive:(UIApplication *)a {
+  if ([D boolForKey:@"kde"]) { KDESetEnabled(YES); KDEAnnounce(); }
   FlushScrobbles();
   // Ask once the app is on screen, and rescan after access is switched on.
   static BOOL scanned;
@@ -2039,6 +2085,21 @@ static NSArray *RomanModes(void) { return @[@"Show Both", @"Only Show Romanizati
   self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
   [D registerDefaults:@{@"hidehead": @YES}];
   [self build]; [self.window makeKeyAndVisible];
+  KDEHandlers(^NSDictionary *{
+    Player *p = [Player shared]; NSDictionary *t = p.track; double at = CMTimeGetSeconds(p.av.currentTime);
+    return @{@"player": @"OpenMusic", @"title": t[@"title"] ?: @"", @"artist": t[@"artist"] ?: @"", @"album": t[@"album"] ?: @"",
+      @"isPlaying": @(t && !p.paused), @"canPlay": @YES, @"canPause": @YES, @"canGoNext": @YES, @"canGoPrevious": @YES, @"canSeek": @YES,
+      @"pos": @((long)((isnan(at) ? 0 : at) * 1000)), @"length": @((long)([t[@"duration"] doubleValue] * 1000))};
+  }, ^(NSString *a, double v) {
+    Player *p = [Player shared]; if (!p.track) return;
+    if ([a isEqual:@"Next"]) [p next];
+    else if ([a isEqual:@"Previous"]) [p prev];
+    else if ([a isEqual:@"PlayPause"] || ([a isEqual:@"Play"] && p.paused) || (([a isEqual:@"Pause"] || [a isEqual:@"Stop"]) && !p.paused)) [p toggle];
+    else if ([a isEqual:@"SetPosition"]) [p.av seekToTime:CMTimeMakeWithSeconds(v, 600)];
+    else if ([a isEqual:@"Seek"]) [p.av seekToTime:CMTimeMakeWithSeconds(CMTimeGetSeconds(p.av.currentTime) + v, 600)];
+  });
+  [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(share) name:@"track" object:nil];
+  if ([D boolForKey:@"kde"]) KDESetEnabled(YES);
   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(resume) name:@"lib" object:nil];
   [NSTimer scheduledTimerWithTimeInterval:60 target:self selector:@selector(upload) userInfo:nil repeats:YES];
   [MPMediaLibrary requestAuthorization:^(MPMediaLibraryAuthorizationStatus s) { LoadLibrary(); }];
