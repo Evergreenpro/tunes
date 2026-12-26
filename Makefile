@@ -14,7 +14,7 @@ OpenMusic_FILES += $(addprefix deps/opusfile/src/,info.c internal.c opusfile.c s
 OpenMusic_CODESIGN_FLAGS = -Sentitlements.xml
 OpenMusic_FRAMEWORKS = UIKit AVFoundation MediaPlayer CoreMedia CoreText QuartzCore CoreGraphics
 # This SDK omits some armv7 system symbols; the iPhone supplies them at launch.
-OpenMusic_LDFLAGS = -Wl,-U,___divdi3 -Wl,-U,___divsi3 -Wl,-U,___fixunsdfdi -Wl,-U,___fixunssfdi -Wl,-U,___floatdidf -Wl,-U,___floatdisf -Wl,-U,___floatundidf -Wl,-U,___modsi3 -Wl,-U,___umodsi3 -Wl,-U,___moddi3 -Wl,-U,___umoddi3 -Wl,-U,___udivdi3 -Wl,-U,___udivsi3 -Wl,-U,_objc_msgSend_stret -Wl,-U,__Unwind_SjLj_Register -Wl,-U,__Unwind_SjLj_Resume -Wl,-U,__Unwind_SjLj_Unregister 
+OpenMusic_LDFLAGS = -Wl,-U,___divdi3 -Wl,-U,___divsi3 -Wl,-U,___fixunsdfdi -Wl,-U,___fixunssfdi -Wl,-U,___floatdidf -Wl,-U,___floatdisf -Wl,-U,___floatundidf -Wl,-U,___fixdfdi -Wl,-U,___fixunsdfdi -Wl,-U,___fixsfdi -Wl,-U,___floatdidf -Wl,-U,___floatdisf -Wl,-U,___floatundidf -Wl,-U,___modsi3 -Wl,-U,___umodsi3 -Wl,-U,___moddi3 -Wl,-U,___umoddi3 -Wl,-U,___udivdi3 -Wl,-U,___udivsi3 -Wl,-U,_objc_msgSend_stret -Wl,-U,__Unwind_SjLj_Register -Wl,-U,__Unwind_SjLj_Resume -Wl,-U,__Unwind_SjLj_Unregister 
 OpenMusic_CFLAGS = -DOPUS_BUILD -DUSE_ALLOCA -DHAVE_LRINTF -Ideps -Ideps/ogg/include -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/float -Ideps/opusfile/include
 main.m_CFLAGS = -fobjc-arc
 Audio.m_CFLAGS = -fobjc-arc

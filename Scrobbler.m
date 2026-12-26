@@ -90,7 +90,7 @@ static void Flush(NSString *q) {
 }
 void FlushScrobbles(void) { Flush(@"qfm"); Flush(@"qlb"); Flush(@"qlibre"); }
 void Scrobble(NSDictionary *t, long started) {
-  NSDictionary *s = @{@"artist": t[@"artist"], @"title": t[@"title"], @"album": t[@"album"], @"ts": [NSString stringWithFormat:@"%ld", started], @"ms": @((long long)([t[@"duration"] doubleValue]*1000))};
+  NSDictionary *s = @{@"artist": t[@"artist"], @"title": t[@"title"], @"album": t[@"album"], @"ts": [NSString stringWithFormat:@"%ld", started], @"ms": @((long)([t[@"duration"] doubleValue]*1000))};
   for (NSString *q in @[@"qfm", @"qlb", @"qlibre"]) {
     if ([q isEqual:@"qlibre"] && ![D stringForKey:@"sklibre"]) continue;
     if ([q isEqual:@"qlb"] && [D boolForKey:@"lboff"]) continue;
