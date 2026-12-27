@@ -2,8 +2,57 @@
 #define DR_FLAC_IMPLEMENTATION
 #include "dr_flac.h"
 #include <opusfile.h>
+#include <opus_multistream.h>
+#include "mp4audio.h"
 #import "Audio.h"
 
+// Looks at what is inside, not at the name: 'f' FLAC, 'o' Ogg Opus, 'm' FLAC or Opus in MP4, 0 plays as it is.
+static char Kind(NSString *path) {
+  FILE *f = fopen(path.fileSystemRepresentation, "rb"); if (!f) return 0;
+  uint8_t h[64] = {0}; size_t n = fread(h, 1, sizeof(h), f); fclose(f);
+  if (n >= 4 && !memcmp(h, "fLaC", 4)) return 'f';
+  if (n >= 36 && !memcmp(h, "OggS", 4)) return !memcmp(h + 28, "OpusHead", 8) ? 'o' : !memcmp(h + 29, "FLAC", 4) ? 'f' : 0;
+  if ([path.pathExtension.lowercaseString isEqual:@"flac"]) return 'f';
+  MP4Audio m; if (mp4_open(path.fileSystemRepresentation, &m)) { mp4_close(&m); return 'm'; }
+  return 0;
+}
+BOOL NeedsDecode(NSURL *url) {
+  if (!url.isFileURL) return NO;
+  NSString *e = url.pathExtension.lowercaseString;
+  return [@[@"flac", @"opus", @"ogg", @"oga"] containsObject:e] || ([@[@"m4a", @"mp4"] containsObject:e] && Kind(url.path));
+}
+static void Header(FILE *f, uint32_t rate, uint16_t ch, uint32_t bytes);
+// FLAC inside MP4 becomes a plain .flac; Opus inside MP4 is decoded packet by packet.
+static BOOL FromMP4(NSString *src, NSString *flacOut, NSString *wavOut, BOOL *wasFlac) {
+  MP4Audio m; if (!mp4_open(src.fileSystemRepresentation, &m)) return NO;
+  *wasFlac = !memcmp(m.codec, "fLaC", 4);
+  FILE *in = fopen(src.fileSystemRepresentation, "rb"), *out = fopen((*wasFlac ? flacOut : wavOut).fileSystemRepresentation, "wb");
+  OpusMSDecoder *dec = NULL; int ch = 2, skip = 0; uint32_t total = 0; uint8_t *packet = NULL; uint32_t room = 0;
+  static const int LIMIT = 5760; int16_t *pcm = NULL;
+  BOOL ok = in && out;
+  if (ok && *wasFlac) ok = m.configLen > 4 && fwrite("fLaC", 1, 4, out) == 4 && fwrite(m.config + 4, 1, m.configLen - 4, out) == m.configLen - 4;
+  else if (ok) {
+    ch = m.config[1]; skip = m.config[2] << 8 | m.config[3];
+    unsigned char map[2] = {0, 1}; int err = 0;
+    ok = ch >= 1 && ch <= 2 && m.configLen >= 11;
+    if (ok) { dec = opus_multistream_decoder_create(48000, ch, 1, ch - 1, map, &err); ok = dec != NULL; }
+    pcm = malloc(LIMIT * 2 * sizeof(int16_t)); ok = ok && pcm;
+    if (ok) Header(out, 48000, ch, 0);
+  }
+  for (uint32_t i = 0; ok && i < m.count; i++) {
+    if (m.size[i] > room) { room = m.size[i]; packet = realloc(packet, room); if (!packet) { ok = NO; break; } }
+    if (fseeko(in, m.offset[i], SEEK_SET) || fread(packet, 1, m.size[i], in) != m.size[i]) break;
+    if (*wasFlac) { ok = fwrite(packet, 1, m.size[i], out) == m.size[i]; continue; }
+    int n = opus_multistream_decode(dec, packet, m.size[i], pcm, LIMIT, 0);
+    if (n <= 0) continue;
+    int drop = skip < n ? skip : n; skip -= drop;
+    fwrite(pcm + drop * ch, ch * 2, n - drop, out); total += (n - drop) * ch * 2;
+  }
+  if (ok && !*wasFlac) Header(out, 48000, ch, total);
+  if (dec) opus_multistream_decoder_destroy(dec);
+  free(pcm); free(packet); if (in) fclose(in); if (out) fclose(out); mp4_close(&m);
+  return ok;
+}
 static void AddTag(NSMutableDictionary *t, const char *c, NSUInteger n) {
   NSString *s = [[NSString alloc] initWithBytes:c length:n encoding:NSUTF8StringEncoding];
   NSRange r = [s rangeOfString:@"="];
@@ -21,14 +70,14 @@ static void FlacMeta(void *u, drflac_metadata *m) {
 }
 NSDictionary *TrackFromFile(NSString *path) {
   NSString *ext = path.pathExtension.lowercaseString;
-  if (![@[@"mp3", @"m4a", @"aac", @"wav", @"aif", @"aiff", @"flac", @"opus"] containsObject:ext]) return nil;
+  if (![@[@"mp3", @"m4a", @"mp4", @"aac", @"wav", @"aif", @"aiff", @"flac", @"opus", @"ogg", @"oga"] containsObject:ext]) return nil;
   NSURL *url = [NSURL fileURLWithPath:path];
   NSMutableDictionary *t = [@{@"url": url, @"title": path.lastPathComponent.stringByDeletingPathExtension,
     @"artist": @"Unknown Artist", @"album": @"Unknown Album", @"duration": @0} mutableCopy];
   if ([ext isEqual:@"flac"]) {
     drflac *f = drflac_open_file_with_metadata(path.fileSystemRepresentation, FlacMeta, (__bridge void *)t, NULL);
     if (f) { t[@"duration"] = @((double)f->totalPCMFrameCount / f->sampleRate); drflac_close(f); }
-  } else if ([ext isEqual:@"opus"]) {
+  } else if ([@[@"opus", @"ogg", @"oga"] containsObject:ext]) {
     OggOpusFile *f = op_open_file(path.fileSystemRepresentation, NULL);
     if (f) {
       const OpusTags *g = op_tags(f, -1);
@@ -70,12 +119,19 @@ static void Header(FILE *f, uint32_t rate, uint16_t ch, uint32_t bytes) {
 }
 // FLAC and Opus are decoded to a temporary WAV. Everything else plays directly.
 BOOL DecodeTo(NSURL *url, NSURL *dest) {
-  NSString *ext = url.pathExtension.lowercaseString;
-  BOOL flac = [ext isEqual:@"flac"], opus = [ext isEqual:@"opus"];
-  NSString *out = dest.path;
+  NSString *out = dest.path, *path = url.path;
+  char kind = Kind(path);
+  if (kind == 'm') {
+    NSString *inner = [NSTemporaryDirectory() stringByAppendingPathComponent:[dest.lastPathComponent stringByAppendingString:@".flac"]];
+    BOOL isFlac = NO;
+    if (!FromMP4(path, inner, out, &isFlac)) return NO;
+    if (!isFlac) return YES;
+    path = inner; kind = 'f';
+  }
+  BOOL flac = kind == 'f', opus = kind == 'o';
   [[NSFileManager defaultManager] removeItemAtPath:out error:nil];
-  drflac *d = flac ? drflac_open_file(url.path.fileSystemRepresentation, NULL) : NULL;
-  OggOpusFile *o = opus ? op_open_file(url.path.fileSystemRepresentation, NULL) : NULL;
+  drflac *d = flac ? drflac_open_file(path.fileSystemRepresentation, NULL) : NULL;
+  OggOpusFile *o = opus ? op_open_file(path.fileSystemRepresentation, NULL) : NULL;
   if (!d && !o) return NO;
   FILE *f = fopen(out.fileSystemRepresentation, "wb");
   if (!f) { if (d) drflac_close(d); if (o) op_free(o); return NO; }
@@ -94,8 +150,7 @@ BOOL DecodeTo(NSURL *url, NSURL *dest) {
   return YES;
 }
 NSURL *PlayableURL(NSURL *url) {
-  NSString *ext = url.pathExtension.lowercaseString;
-  if (!url.isFileURL || !([ext isEqual:@"flac"] || [ext isEqual:@"opus"])) return url;
+  if (!NeedsDecode(url)) return url;
   NSURL *out = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"now.wav"]];
   return DecodeTo(url, out) ? out : nil;
 }

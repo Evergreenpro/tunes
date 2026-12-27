@@ -8,7 +8,7 @@ OPUS = deps/opus
 -include $(OPUS)/celt_sources.mk
 -include $(OPUS)/silk_sources.mk
 -include $(OPUS)/opus_sources.mk
-OpenMusic_FILES = main.m Audio.m Scrobbler.m Convert.m KDE.m deps/ogg/src/bitwise.c deps/ogg/src/framing.c
+OpenMusic_FILES = main.m Audio.m Scrobbler.m Convert.m KDE.m mp4audio.c deps/ogg/src/bitwise.c deps/ogg/src/framing.c
 OpenMusic_FILES += $(addprefix $(OPUS)/,$(CELT_SOURCES) $(SILK_SOURCES) $(SILK_SOURCES_FLOAT) $(OPUS_SOURCES) $(OPUS_SOURCES_FLOAT))
 OpenMusic_FILES += $(addprefix deps/opusfile/src/,info.c internal.c opusfile.c stream.c)
 OpenMusic_CODESIGN_FLAGS = -Sentitlements.xml
