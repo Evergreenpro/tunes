@@ -4,6 +4,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -302,7 +303,7 @@ void KDEAnnounce(void) {
 @interface KDETick : NSObject
 @end
 @implementation KDETick
-+ (void)beat { __block NSUInteger n; dispatch_sync(Q(), ^{ n = Links.count; }); if (!n) KDEAnnounce(); }
++ (void)beat { if (Server < 0 && [D boolForKey:@"kde"]) { KDESetEnabled(YES); return; } __block NSUInteger n; dispatch_sync(Q(), ^{ n = Links.count; }); if (!n) KDEAnnounce(); }
 @end
 void KDESetEnabled(BOOL on) {
   [D setBool:on forKey:@"kde"]; Q();
@@ -317,16 +318,24 @@ void KDESetEnabled(BOOL on) {
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
       for (;;) {
         int c = accept(s, NULL, NULL);
+        if (c < 0 && errno == EINTR) continue;
         if (c < 0) break;
+        int alive = 1, idle = 15; setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &alive, sizeof(alive)); setsockopt(c, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(idle)); // notice dead links
         int one = 1; setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
         dispatch_async(dispatch_get_global_queue(0, 0), ^{ Serve(c); });
       }
+      if (Server == s) { close(s); Server = -1; } // the next beat opens a fresh one
     });
   }
   Beacon = [NSTimer scheduledTimerWithTimeInterval:8 target:[KDETick class] selector:@selector(beat) userInfo:nil repeats:YES];
   KDEAnnounce(); Changed();
 }
 void KDECover(NSData *(^art)(void)) { CoverBlock = [art copy]; }
+void KDEWake(void) {
+  dispatch_sync(Q(), ^{ for (KDELink *l in Links) l.dead = YES; });
+  if (Server >= 0) { int old = Server; Server = -1; close(old); }
+  KDESetEnabled(YES);
+}
 void KDEHandlers(NSDictionary *(^state)(void), void (^command)(NSString *, double)) { StateBlock = [state copy]; CommandBlock = [command copy]; }
 static NSArray *All(void) { Q(); __block NSArray *a; dispatch_sync(Q(), ^{ a = [Links copy]; }); return a; }
 void KDEPublish(void) { for (KDELink *l in All()) if (Paired(l.ident)) SendState(l); }
