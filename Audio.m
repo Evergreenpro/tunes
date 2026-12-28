@@ -58,7 +58,9 @@ static void AddTag(NSMutableDictionary *t, const char *c, NSUInteger n) {
   NSRange r = [s rangeOfString:@"="];
   if (!s || r.location == NSNotFound) return;
   NSString *k = [s substringToIndex:r.location].lowercaseString;
-  if ([@[@"title", @"artist", @"album", @"genre", @"tracknumber", @"discnumber", @"date", @"lyrics", @"unsyncedlyrics"] containsObject:k]) t[[k isEqual:@"unsyncedlyrics"] ? @"lyrics" : k] = [s substringFromIndex:r.location + 1];
+  if ([k rangeOfString:@"lyric"].location != NSNotFound) k = @"lyrics";
+  if ([k isEqual:@"albumartist"] && [t[@"artist"] isEqual:@"Unknown Artist"]) k = @"artist";
+  if ([@[@"title", @"artist", @"album", @"genre", @"tracknumber", @"discnumber", @"date", @"lyrics"] containsObject:k]) t[k] = [s substringFromIndex:r.location + 1];
 }
 static void FlacMeta(void *u, drflac_metadata *m) {
   if (m->type == DRFLAC_METADATA_BLOCK_TYPE_PICTURE) { ((__bridge NSMutableDictionary *)u)[@"art"] = [NSData dataWithBytes:m->data.picture.pPictureData length:m->data.picture.pictureDataSize]; return; }
@@ -68,16 +70,25 @@ static void FlacMeta(void *u, drflac_metadata *m) {
   const char *c; drflac_uint32 n;
   while ((c = drflac_next_vorbis_comment(&it, &n))) AddTag((__bridge NSMutableDictionary *)u, c, n);
 }
+static void Mp4Tag(void *ctx, const char *name, const uint8_t *d, size_t len) {
+  NSMutableDictionary *t = (__bridge NSMutableDictionary *)ctx;
+  if (!memcmp(name, "covr", 4)) { t[@"art"] = [NSData dataWithBytes:d length:len]; return; }
+  if (!memcmp(name, "trkn", 4) && len >= 4) { t[@"tracknumber"] = [NSString stringWithFormat:@"%d", d[2] << 8 | d[3]]; return; }
+  NSString *key = !memcmp(name, "\xa9nam", 4) ? @"title" : !memcmp(name, "\xa9""ART", 4) ? @"artist" : !memcmp(name, "\xa9""alb", 4) ? @"album" : !memcmp(name, "\xa9gen", 4) ? @"genre" : !memcmp(name, "\xa9lyr", 4) ? @"lyrics" : nil;
+  NSString *v = key ? [[NSString alloc] initWithBytes:d length:len encoding:NSUTF8StringEncoding] : nil;
+  if (v.length) t[key] = v;
+}
 NSDictionary *TrackFromFile(NSString *path) {
   NSString *ext = path.pathExtension.lowercaseString;
   if (![@[@"mp3", @"m4a", @"mp4", @"aac", @"wav", @"aif", @"aiff", @"flac", @"opus", @"ogg", @"oga"] containsObject:ext]) return nil;
   NSURL *url = [NSURL fileURLWithPath:path];
   NSMutableDictionary *t = [@{@"url": url, @"title": path.lastPathComponent.stringByDeletingPathExtension,
     @"artist": @"Unknown Artist", @"album": @"Unknown Album", @"duration": @0} mutableCopy];
-  if ([ext isEqual:@"flac"]) {
+  char kind = Kind(path); // go by the contents, not the file name
+  if (kind == 'f') {
     drflac *f = drflac_open_file_with_metadata(path.fileSystemRepresentation, FlacMeta, (__bridge void *)t, NULL);
     if (f) { t[@"duration"] = @((double)f->totalPCMFrameCount / f->sampleRate); drflac_close(f); }
-  } else if ([@[@"opus", @"ogg", @"oga"] containsObject:ext]) {
+  } else if (kind == 'o') {
     OggOpusFile *f = op_open_file(path.fileSystemRepresentation, NULL);
     if (f) {
       const OpusTags *g = op_tags(f, -1);
@@ -106,6 +117,7 @@ NSDictionary *TrackFromFile(NSString *path) {
     double d = CMTimeGetSeconds(a.duration);
     if (d > 0) t[@"duration"] = @(d);
   }
+  mp4_tags(path.fileSystemRepresentation, Mp4Tag, (__bridge void *)t); // does nothing unless it is an MP4
   if (t[@"tracknumber"]) t[@"no"] = t[@"tracknumber"];
   if (t[@"discnumber"]) t[@"disc"] = t[@"discnumber"];
   return t;

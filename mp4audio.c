@@ -67,3 +67,32 @@ int mp4_open(const char *path, MP4Audio *a) {
   return ok;
 }
 void mp4_close(MP4Audio *a) { free(a->size); free(a->offset); a->size = NULL; a->offset = NULL; }
+void mp4_tags(const char *path, void (*tag)(void *, const char *, const uint8_t *, size_t), void *ctx) {
+  FILE *f = fopen(path, "rb"); if (!f) return;
+  uint8_t h[16]; long at = 0;
+  while (!fseek(f, at, SEEK_SET) && fread(h, 1, 8, f) == 8) {
+    uint64_t n = U32(h); size_t head = 8;
+    if (n == 1) { if (fread(h + 8, 1, 8, f) != 8) break; n = (uint64_t)U32(h + 8) << 32 | U32(h + 12); head = 16; }
+    if (!at && memcmp(h + 4, "ftyp", 4)) break;
+    if (n < head || n > 0x7fffffff) break;
+    if (!memcmp(h + 4, "moov", 4) && n < 32 << 20) {
+      uint8_t *m = malloc(n - head); size_t l, got = n - head;
+      if (m && fread(m, 1, got, f) == got) {
+        const uint8_t *p = box(m, m + got, "udta", &l);
+        if (p) p = box(p, p + l, "meta", &l);
+        if (p && l > 4) p = box(p + 4, p + l, "ilst", &l); else p = NULL;
+        for (const uint8_t *end = p ? p + l : NULL; p && p + 8 <= end;) {
+          uint32_t an = U32(p); size_t dl;
+          if (an < 8 || an > (size_t)(end - p)) break;
+          const uint8_t *d = box(p + 8, p + an, "data", &dl);
+          char name[5] = {0}; memcpy(name, p + 4, 4);
+          if (d && dl > 8) tag(ctx, name, d + 8, dl - 8);
+          p += an;
+        }
+      }
+      free(m); break;
+    }
+    at += n;
+  }
+  fclose(f);
+}

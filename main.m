@@ -92,10 +92,13 @@ static UIColor *Ink(void) { return Theme() >= 6 ? RGB(Pal[2]) : Dark() ? [UIColo
 static UIColor *Subdued(void) { return Theme() >= 6 ? RGB(Pal[3]) : [UIColor grayColor]; }
 static UIColor *Paper(void) { if (Theme() >= 6) return RGB(Pal[0]); int c[6] = {0xffffff, 0x121212, 0x000000, 0xffffff, 0x0d1626, 0x21121f}; return RGB(c[Theme()]); }
 static UIColor *CardColor(void) { if (Theme() >= 6) return RGB(Pal[1]); int c[6] = {0xe6e6ec, 0x222224, 0x161618, 0xf1f1f4, 0x18253b, 0x321c30}; return RGB(c[Theme()]); }
+static UIColor *SheetColor(void) { if (Theme() >= 6) return RGB(Mix(Pal[0], Pal[2], .06)); int c[6] = {0xf7f7f9, 0x1d1d1f, 0x131315, 0xf7f7f9, 0x142038, 0x2c192a}; return RGB(c[Theme()]); }
+static UIColor *SheetCard(void) { if (Theme() >= 6) return RGB(Mix(Pal[0], Pal[2], .13)); int c[6] = {0xe7e7ed, 0x2d2d30, 0x222225, 0xe7e7ed, 0x22304d, 0x3d253a}; return RGB(c[Theme()]); }
+static BOOL InSheet(UIViewController *v) { return v.navigationController.presentingViewController != nil; }
 static UILabel *InkLabel(CGRect f) { UILabel *l = [[UILabel alloc] initWithFrame:f]; l.textColor = Ink(); l.font = [OMFont plain:17]; return l; }
 static BOOL Scanning; static NSUInteger ScanCount;
 static BOOL CanRotate;
-#define VERSION @"1.2"
+#define VERSION @"1.2.1"
 
 // iOS's own transliteration, shown under non-Latin lyric lines.
 static NSString *Roman(NSString *s) {
@@ -235,7 +238,7 @@ static void Scan(BOOL force) {
     NSFileManager *fm = [NSFileManager defaultManager];
     if (force) [fm removeItemAtPath:CachePath(@"") error:nil];
     [fm createDirectoryAtPath:CachePath(@"") withIntermediateDirectories:YES attributes:nil error:nil];
-    NSDictionary *old = [NSKeyedUnarchiver unarchiveObjectWithFile:CachePath(@"library")];
+    NSDictionary *old = [NSKeyedUnarchiver unarchiveObjectWithFile:CachePath(@"library2")];
     BOOL building = force || !old;
     dispatch_async(dispatch_get_main_queue(), ^{ Scanning = building; ScanCount = 0; });
     NSMutableDictionary *known = [NSMutableDictionary dictionary];
@@ -286,7 +289,7 @@ static void Scan(BOOL force) {
     [D setObject:art forKey:@"m3uart"]; [D setObject:files forKey:@"m3ufiles"];
     NSArray *a = [all.allValues sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"title" ascending:YES selector:@selector(localizedCaseInsensitiveCompare:)]]];
     dispatch_async(dispatch_get_main_queue(), ^{ Scanning = NO; });
-    [NSKeyedArchiver archiveRootObject:@{@"tracks": a, @"lists": lists} toFile:CachePath(@"library")];
+    [NSKeyedArchiver archiveRootObject:@{@"tracks": a, @"lists": lists} toFile:CachePath(@"library2")];
     if (![old[@"tracks"] isEqual:a] || ![old[@"lists"] isEqual:lists] || force) Publish(a, lists);
   });
 }
@@ -543,7 +546,6 @@ static double Curve(const double *xs, const double *ys, int n, double x) {
   self = [super initWithFrame:CGRectMake(0, 0, w, 10)]; self.userInteractionEnabled = NO;
   self.key = l[@"s"]; words = [NSMutableArray array];
   NSInteger mode = [D integerForKey:@"roman"]; // both, only romanised, off
-  if (![l[@"w"] count]) { [self sweep:l font:f width:w]; return self; }
   [self row:l font:f width:w romanised:mode == 1];
   if (mode == 0 && w < 2000 && Roman(self.key)) [self row:l font:[OMFont plain:14] width:w romanised:YES];
   return self;
@@ -657,6 +659,7 @@ static NSArray *ParseLyrics(NSString *text) {
       [marks addObject:@[@(Secs(body, m)), @(out.length)]]; at = NSMaxRange(m.range);
     }
     [out appendString:[body substringFromIndex:at]];
+    if (![out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].length && tags.count) continue; // empty lines leave holes
     for (NSTextCheckingResult *m in tags) [timed addObject:@{@"t": @(Secs(r, m)), @"s": out.length ? out : @"• • •", @"w": marks}];
     if (!tags.count && out.length && ![out hasPrefix:@"["]) [plain addObject:@{@"t": @-1, @"s": out, @"w": @[]}];
   }
@@ -684,13 +687,21 @@ static NSString *LyricText(NSDictionary *t) {
 @implementation LyricsVC { NSInteger current; NSTimer *timer; }
 - (void)viewDidLoad {
   [super viewDidLoad]; current = -1; self.tableView.backgroundColor = [UIColor clearColor];
-  self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone; self.tableView.estimatedRowHeight = 60; self.tableView.rowHeight = UITableViewAutomaticDimension;
+  self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone; self.tableView.estimatedRowHeight = 0;
 }
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; self.tableView.backgroundColor = [UIColor clearColor]; }
 - (void)tableView:(UITableView *)t willDisplayCell:(UITableViewCell *)c forRowAtIndexPath:(NSIndexPath *)i { t.backgroundColor = c.backgroundColor = c.contentView.backgroundColor = [UIColor clearColor]; }
 - (void)viewDidAppear:(BOOL)a { [super viewDidAppear:a]; timer = [NSTimer scheduledTimerWithTimeInterval:.1 target:self selector:@selector(tick) userInfo:nil repeats:YES]; }
 - (void)viewWillDisappear:(BOOL)a { [super viewWillDisappear:a]; [timer invalidate]; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return self.lines.count; }
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i {
+  NSString *text = self.lines[i.row][@"s"], *r = [D integerForKey:@"roman"] == 2 ? nil : Roman(text);
+  if (r && [D integerForKey:@"roman"] == 1) { text = r; r = nil; }
+  CGSize box = CGSizeMake(t.bounds.size.width - 32, 2000);
+  CGFloat h = [text boundingRectWithSize:box options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [OMFont bold:20]} context:nil].size.height;
+  if (r) h += [r boundingRectWithSize:box options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [OMFont plain:14]} context:nil].size.height;
+  return ceil(h) + 24;
+}
 - (void)style:(UITableViewCell *)c row:(NSInteger)i {
   NSDictionary *l = self.lines[i]; BOOL now = i == current, synced = [l[@"t"] doubleValue] >= 0;
   NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:l[@"s"] attributes:@{NSForegroundColorAttributeName: !synced || now ? [UIColor whiteColor] : [UIColor colorWithWhite:1 alpha:.35]}];
@@ -723,7 +734,7 @@ static NSString *LyricText(NSDictionary *t) {
   BOOL on = ![D boolForKey:@"nobounce"];
   for (NSIndexPath *p in self.tableView.indexPathsForVisibleRows) {
     UITableViewCell *c = [self.tableView cellForRowAtIndexPath:p]; Kara *k = (Kara *)[c.contentView viewWithTag:77];
-    if (on && p.row == current && [self.lines[p.row][@"t"] doubleValue] >= 0 && c.textLabel.bounds.size.width > 0) {
+    if (on && p.row == current && [self.lines[p.row][@"w"] count] && c.textLabel.bounds.size.width > 0) {
       if (!k) { k = [[Kara alloc] initWithLine:self.lines[p.row] width:c.textLabel.bounds.size.width font:c.textLabel.font]; k.tag = 77; k.frame = CGRectMake(c.textLabel.frame.origin.x, c.textLabel.frame.origin.y, c.textLabel.bounds.size.width, k.tall); [c.contentView addSubview:k]; }
       [k at:time]; c.textLabel.alpha = 0;
     } else { [k removeFromSuperview]; c.textLabel.alpha = 1; }
@@ -737,11 +748,14 @@ static NSString *LyricText(NSDictionary *t) {
   NSInteger old = current; current = n;
   for (NSIndexPath *p in self.tableView.indexPathsForVisibleRows) if (p.row == n || p.row == old) {
     UITableViewCell *c = [self.tableView cellForRowAtIndexPath:p];
-    [UIView transitionWithView:c duration:.35 options:UIViewAnimationOptionTransitionCrossDissolve|UIViewAnimationOptionAllowUserInteraction animations:^{ [self style:c row:p.row]; } completion:nil];
+    [self style:c row:p.row];
   }
-  if (n >= 0 && !self.tableView.dragging) [UIView animateWithDuration:.65 delay:0 usingSpringWithDamping:.88 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionBeginFromCurrentState animations:^{
-    [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:n inSection:0] atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
-  } completion:nil];
+  if (n >= 0 && !self.tableView.dragging) {
+    CGRect row = [self.tableView rectForRowAtIndexPath:[NSIndexPath indexPathForRow:n inSection:0]];
+    CGFloat h = self.tableView.bounds.size.height, top = -self.tableView.contentInset.top;
+    CGFloat y = MAX(top, MIN(CGRectGetMidY(row) - h*.42, MAX(top, self.tableView.contentSize.height - h)));
+    [UIView animateWithDuration:.55 delay:0 usingSpringWithDamping:1 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionBeginFromCurrentState animations:^{ self.tableView.contentOffset = CGPointMake(0, y); } completion:nil];
+  }
   [self bounce];
 }
 @end
@@ -955,11 +969,12 @@ static NSString *Badge(NSDictionary *t) {
   return [NSString stringWithFormat:@"%@%@ · %.0f kbps", u.pathExtension.uppercaseString, d ? [NSString stringWithFormat:@" · %g kHz", d->mSampleRate/1000] : @"", sec ? size*8/sec/1000 : 0];
 }
 
-static void Merge(UINavigationBar *b) {
-  UIGraphicsBeginImageContext(CGSizeMake(1, 1)); [Paper() setFill]; UIRectFill(CGRectMake(0, 0, 1, 1));
+static void MergeWith(UINavigationBar *b, UIColor *colour) {
+  UIGraphicsBeginImageContext(CGSizeMake(1, 1)); [colour setFill]; UIRectFill(CGRectMake(0, 0, 1, 1));
   UIImage *i = UIGraphicsGetImageFromCurrentImageContext(); UIGraphicsEndImageContext();
   b.translucent = NO; [b setBackgroundImage:i forBarMetrics:UIBarMetricsDefault]; b.shadowImage = [UIImage new];
 }
+static void Merge(UINavigationBar *b) { MergeWith(b, Paper()); }
 static MPVolumeView *SharedVolume(BOOL route) {
   static MPVolumeView *v[2];
   if (!v[route]) { v[route] = [[MPVolumeView alloc] initWithFrame:CGRectMake(0, 0, 36, 36)]; v[route].showsRouteButton = route; v[route].showsVolumeSlider = !route; [v[route] layoutIfNeeded]; }
@@ -978,7 +993,7 @@ static UIButton *CloseButton(id target, SEL action) {
   [super viewDidLoad]; self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:.45];
   [self addChildViewController:self.inner];
   CGRect r = self.view.bounds; self.inner.view.frame = CGRectMake(0, 30, r.size.width, r.size.height - 30);
-  self.inner.view.layer.cornerRadius = 18; self.inner.view.clipsToBounds = YES;
+  CAShapeLayer *top = [CAShapeLayer layer]; top.path = [UIBezierPath bezierPathWithRoundedRect:self.inner.view.bounds byRoundingCorners:UIRectCornerTopLeft|UIRectCornerTopRight cornerRadii:CGSizeMake(26, 26)].CGPath; self.inner.view.layer.mask = top; // the bottom stays square
   [self.view addSubview:self.inner.view]; [self.inner didMoveToParentViewController:self];
   UIPanGestureRecognizer *g = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]; [self.inner.navigationBar addGestureRecognizer:g];
 }
@@ -1230,7 +1245,8 @@ static UIButton *CloseButton(id target, SEL action) {
   [self fillWide]; [self update];
 }
 - (void)fillWide {
-  wart.image = art.image; wbg.image = art.image ? Fit(art.image, 8) : nil; wt.text = title.text; wa.text = artist.text; wbadge.text = shown ? Badge(shown) : @"";
+  wart.image = art.image; wbg.image = art.image && [D boolForKey:@"landblur"] ? Fit(art.image, 8) : nil;
+  if (![D boolForKey:@"landblur"]) { CAGradientLayer *g = [CAGradientLayer layer]; g.frame = wbg.bounds; g.colors = grad.colors; [wbg.layer.sublayers makeObjectsPerformSelector:@selector(removeFromSuperlayer)]; [wbg.layer addSublayer:g]; wbg.alpha = 1; } wt.text = title.text; wa.text = artist.text; wbadge.text = shown ? Badge(shown) : @"";
   wly.lines = lines.count ? lines : ParseLyrics(@"No lyrics in this file."); [wly.tableView reloadData];
 }
 - (void)showControls {
@@ -1387,13 +1403,27 @@ static UIButton *CloseButton(id target, SEL action) {
   wait.hidden = !(Scanning && !Library.count); wait.textColor = Ink();
   wait.text = [NSString stringWithFormat:@"Building your library…\n%lu songs so far\n\nThis takes a while the first time. Please wait and don't close the app.", (unsigned long)ScanCount];
   NSString *name = t ? t[@"title"] : [NSString stringWithFormat:@"Building cache… %lu", (unsigned long)ScanCount];
-  NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:name attributes:@{NSFontAttributeName: [OMFont bold:14], NSForegroundColorAttributeName: Ink()}];
-  if (t) [text appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:t[@"artist"]] attributes:@{NSFontAttributeName: [OMFont plain:12], NSForegroundColorAttributeName: Subdued()}]];
-  if (![label.attributedText.string isEqual:text.string]) {
-    CATransition *f = [CATransition animation]; f.type = kCATransitionFade; f.duration = .35;
-    [label.layer addAnimation:f forKey:@"fade"]; [art.layer addAnimation:f forKey:@"fade"];
+  NSString *by = t[@"artist"] ?: @"", *both = [NSString stringWithFormat:@"%@\n%@", name, by];
+  CGRect box = label.frame;
+  if (!label.tag) { // two clipped rows in place of the old two-line label
+    label.tag = 1; label.textColor = [UIColor clearColor]; label.clipsToBounds = YES;
+    for (int i = 0; i < 2; i++) { UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, i*21, box.size.width, i ? 17 : 20)]; l.tag = 10+i; [label addSubview:l]; }
   }
-  label.attributedText = text; art.image = Art(t);
+  BOOL changed = ![label.accessibilityLabel isEqual:both];
+  for (int i = 0; i < 2; i++) {
+    UILabel *l = (UILabel *)[label viewWithTag:10+i];
+    l.textColor = i ? Subdued() : Ink(); l.font = i ? [OMFont plain:12] : [OMFont bold:14];
+    if (!changed && (!t || [l.layer animationForKey:@"marquee"] || l.frame.size.width <= box.size.width)) continue;
+    l.text = i ? by : name; [l.layer removeAllAnimations];
+    CGFloat full = [l sizeThatFits:CGSizeMake(2000, 20)].width;
+    l.frame = CGRectMake(0, i*21, MAX(full, box.size.width), i ? 17 : 20);
+    if (full > box.size.width + 1) {
+      CABasicAnimation *m = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"]; m.fromValue = @0; m.toValue = @(box.size.width - full);
+      m.duration = (full - box.size.width)/28 + 1; m.autoreverses = YES; m.repeatCount = HUGE_VALF; m.beginTime = CACurrentMediaTime() + 1; [l.layer addAnimation:m forKey:@"marquee"];
+    }
+  }
+  if (changed) { CATransition *f = [CATransition animation]; f.type = kCATransitionFade; f.duration = .35; [label.layer addAnimation:f forKey:@"fade"]; [art.layer addAnimation:f forKey:@"fade"]; }
+  label.accessibilityLabel = both; art.image = Art(t);
   [play setImage:Icon(t && ![Player shared].paused ? @"pause" : @"play", 24) forState:UIControlStateNormal];
 }
 - (void)open { NowVC *n = [NowVC new]; n.modalPresentationStyle = UIModalPresentationOverFullScreen; n.modalPresentationCapturesStatusBarAppearance = YES; [host presentViewController:n animated:YES completion:nil]; }
@@ -1474,6 +1504,7 @@ static NSArray *Find(NSString *q) {
 @property BOOL search, header, album, person;
 @end
 static SongsVC *Group(NSString *key, NSString *value);
+static SongsVC *Songs(NSString *title, NSArray *(^source)(NSString *));
 @implementation SongsVC { UISearchBar *bar; NSArray *rows; NSString *query; BOOL built; NSString *tinted; UITableViewCell *held; UILabel *badge; UIView *lift, *shot; }
 - (void)viewDidLoad {
   [super viewDidLoad];
@@ -1544,7 +1575,7 @@ static SongsVC *Group(NSString *key, NSString *value);
   for (NSUInteger i = 0; i < n; i++) {
     UIButton *b = Button(sc, @"", 1, CGRectMake(14+i*134,0,122,150), self, @selector(other:));
     b.accessibilityLabel = names[i]; b.accessibilityValue = key;
-    UIImageView *c = Cover(CGRectMake(0,0,122,122)); c.image = Art([Library filteredArrayUsingPredicate:Match(key, names[i])].firstObject); [b addSubview:c];
+    UIImageView *c = Cover(CGRectMake(0,0,122,122)); c.image = [key isEqual:@"playlist"] ? PlaylistArt(names[i], Tracks(Playlists()[names[i]])) : Art([Library filteredArrayUsingPredicate:Match(key, names[i])].firstObject); [b addSubview:c];
     if ([key isEqual:@"artist"]) c.layer.cornerRadius = 61;
     UILabel *l = InkLabel(CGRectMake(0,126,122,20)); l.text = names[i]; l.font = [OMFont plain:13]; [b addSubview:l];
   }
@@ -1571,6 +1602,8 @@ static SongsVC *Group(NSString *key, NSString *value);
     }
     v.frame = CGRectMake(0, 0, 320, y); return v;
   }
+  NSArray *lists = [Playlists().allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self CONTAINS[cd] %@", query]];
+  if (lists.count) { [v addSubview:[self strip:@"Playlists" names:lists key:@"playlist" y:y]]; y += 212; }
   for (NSString *key in @[@"artist", @"album"]) {
     NSArray *m = [Names(key) filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self CONTAINS[cd] %@", query]];
     if (!m.count) continue;
@@ -1579,7 +1612,11 @@ static SongsVC *Group(NSString *key, NSString *value);
   v.frame = CGRectMake(0, 0, 320, y); return v;
 }
 - (void)shortcut:(UIButton *)b { Open(self, b.accessibilityValue); }
-- (void)other:(UIButton *)b { [self.navigationController pushViewController:Group(b.accessibilityValue, b.accessibilityLabel) animated:YES]; }
+- (void)other:(UIButton *)b {
+  NSString *n = b.accessibilityLabel;
+  if ([b.accessibilityValue isEqual:@"playlist"]) Push(self, Songs(n, ^(NSString *q) { return Tracks(Playlists()[n]); }));
+  else [self.navigationController pushViewController:Group(b.accessibilityValue, n) animated:YES];
+}
 - (void)goArtist:(NSDictionary *)t {
   NSArray *names = Artists(t);
   void (^go)(NSString *) = ^(NSString *n) { [self.navigationController pushViewController:Group(@"artist", n) animated:YES]; };
@@ -1909,13 +1946,18 @@ static SongsVC *Group(NSString *key, NSString *value) {
     BOOL d = NO; [[NSFileManager defaultManager] fileExistsAtPath:[self.path stringByAppendingPathComponent:n] isDirectory:&d];
     if (d) [dirs addObject:n];
   }
-  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Use this" style:UIBarButtonItemStyleDone target:self action:@selector(use)];
+  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:[self added:self.path] ? @"Added ✓" : @"Use this" style:UIBarButtonItemStyleDone target:self action:@selector(use)];
 }
-- (void)use { [D setObject:[([D arrayForKey:@"folders"] ?: @[]) arrayByAddingObject:self.path] forKey:@"folders"]; LoadLibrary(); [self.navigationController popToRootViewControllerAnimated:YES]; }
+- (BOOL)added:(NSString *)p { for (NSString *f in [D arrayForKey:@"folders"]) if ([f.stringByStandardizingPath isEqual:p.stringByStandardizingPath]) return YES; return NO; }
+- (void)use {
+  if ([self added:self.path]) { Toast(@"That folder is already added"); return; }
+  [D setObject:[([D arrayForKey:@"folders"] ?: @[]) arrayByAddingObject:self.path.stringByStandardizingPath] forKey:@"folders"]; LoadLibrary(); [self.navigationController popToRootViewControllerAnimated:YES];
+}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return dirs.count; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   UITableViewCell *c = [[OMCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-  c.textLabel.text = dirs[i.row]; return c;
+  c.textLabel.text = dirs[i.row];
+  c.accessoryType = [self added:[self.path stringByAppendingPathComponent:dirs[i.row]]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone; return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
   FolderVC *v = [FolderVC new]; v.path = [self.path stringByAppendingPathComponent:dirs[i.row]];
@@ -2146,7 +2188,7 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
   [[NSNotificationCenter defaultCenter] addObserver:self.tableView selector:@selector(reloadData) name:@"kde" object:nil];
   if ([D boolForKey:@"kde"]) KDEAnnounce();
 }
-- (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; self.tableView.backgroundColor = Paper(); [self.tableView reloadData]; }
+- (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; self.tableView.backgroundColor = InSheet(self) ? SheetColor() : Paper(); [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 1 : KDEDevices().count + 1; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s ? @"Devices" : nil; }
@@ -2222,12 +2264,12 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
   self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, 130)]; self.tableView.separatorColor = [UIColor colorWithWhite:.5 alpha:.25];
   [[NSNotificationCenter defaultCenter] addObserver:self.tableView selector:@selector(reloadData) name:@"lib" object:nil];
 }
-- (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; self.tableView.backgroundColor = Paper(); [self.tableView reloadData]; }
+- (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; self.tableView.backgroundColor = InSheet(self) ? SheetColor() : Paper(); [self.tableView reloadData]; }
 // Each section: @[header, rows]
 - (NSArray *)sections {
   if ([self.page isEqual:@"Library"]) return @[@[@"Music", @[@"Media library access", @"Add music folder", @"Music folders"]], @[@"Maintenance", @[@"Rescan library", @"Force rescan (rebuild cache)", @"Remove all folders"]]];
   if ([self.page isEqual:@"Appearance"]) return @[@[@"Theme", @[@"Theme", @"Accent color", @"Auto theme style", @"Custom theme colors", @"Use system font"]],
-    @[@"Lyrics", @[@"Lyrics in Now Playing", @"Romanization", @"Word-by-word bounce", @"Progress bar in landscape"]],
+    @[@"Lyrics", @[@"Lyrics in Now Playing", @"Romanization", @"Word-by-word bounce", @"Progress bar in landscape", @"Blurred landscape background"]],
     @[@"Navigation", @[@"Navigation bar", @"Now playing pill", @"Shuffle and repeat in queue", @"Rim", @"Rim size", @"Pill radius"]], @[@"Other", @[@"Hide volume bar", @"Hide Home tab", @"Profile on top", @"Hide headers"]]];
   if ([self.page isEqual:@"Playback"]) return @[@[@"Scrobbling", @[@"ListenBrainz", @"Last.fm API key and secret", @"Last.fm login", @"Libre.fm login"]], @[@"Remote control", @[@"KDE Connect"]]];
   if (self.navigationController.presentingViewController && [Player shared].track) return @[@[@"", @[@"profile"]], @[@"Now playing", @[@"nowplaying"]], @[@"Your collection", @[@"stats"]], @[@"", @[@"Library", @"Appearance", @"Playback"]], @[@"About", @[@"about", @"Check for updates"]]];
@@ -2235,7 +2277,7 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
 }
 // key, choices, default index
 - (NSArray *)option:(NSString *)n {
-  NSDictionary *flags = @{@"Use system font": @"sysfont", @"Rim": @"rim", @"Hide volume bar": @"novol", @"Hide Home tab": @"nohome", @"Profile on top": @"avatar", @"Hide headers": @"hidehead", @"Shuffle and repeat in queue": @"inqueue"};
+  NSDictionary *flags = @{@"Use system font": @"sysfont", @"Rim": @"rim", @"Hide volume bar": @"novol", @"Hide Home tab": @"nohome", @"Profile on top": @"avatar", @"Hide headers": @"hidehead", @"Blurred landscape background": @"landblur", @"Shuffle and repeat in queue": @"inqueue"};
   if (flags[n]) return @[flags[n], @[@"Off", @"On"]];
   NSDictionary *inverse = @{@"Lyrics in Now Playing": @"nolyric", @"Word-by-word bounce": @"nobounce", @"Progress bar in landscape": @"nolandbar"};
   if (inverse[n]) return @[inverse[n], @[@"On", @"Off"]];
@@ -2256,10 +2298,10 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return [[self sections][s][1] count]; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return [self sections][s][0]; }
 - (NSString *)row:(NSIndexPath *)i { return [self sections][i.section][1][i.row]; }
-- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i { NSString *n = [self row:i]; return [n isEqual:@"nowplaying"] ? 100 : [n isEqual:@"profile"] ? 84 : [n isEqual:@"stats"] ? 196 : [n isEqual:@"about"] ? 250 : 48; }
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i { NSString *n = [self row:i]; return [n isEqual:@"nowplaying"] ? 100 : [n isEqual:@"profile"] ? 84 : [n isEqual:@"stats"] ? 196 : [n isEqual:@"about"] ? [self aboutHeight] + 76 : 48; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
   UITableViewCell *c = [[RoundCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-  c.backgroundColor = CardColor(); NSString *n = [self row:i];
+  c.backgroundColor = InSheet(self) ? SheetCard() : CardColor(); NSString *n = [self row:i];
   if ([n isEqual:@"nowplaying"]) { [c.contentView addSubview:[[NowCard alloc] initWithFrame:CGRectMake(0, 0, t.bounds.size.width-24, 100)]]; return c; }
   if ([n isEqual:@"profile"]) {
     UIImageView *v = Cover(CGRectMake(14, 12, 60, 60)); v.image = [UIImage imageWithContentsOfFile:[self photo]]; v.layer.cornerRadius = 30; [c.contentView addSubview:v];
@@ -2275,10 +2317,10 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
       [c.contentView addSubview:big]; [c.contentView addSubview:small];
     }
   } else if ([n isEqual:@"about"]) {
-    UILabel *l = InkLabel(CGRectMake(16, 12, 264, 180)); l.numberOfLines = 0; l.font = [OMFont plain:14];
-    l.text = [NSString stringWithFormat:@"OpenMusic\nVersion %@\nDeveloper: evergreenpro\n\nThe fully fledged modern music player for old iPhones. Your own music, lyrics, playlists and scrobbling.", VERSION];
-    l.adjustsFontSizeToFitWidth = YES; [l sizeToFit]; if (l.frame.size.height > 180) l.frame = CGRectMake(16, 12, 264, 180); [c.contentView addSubview:l];
-    UIButton *give = Button(c.contentView, @"Donate", 18, CGRectMake(16, 198, 264, 40), self, @selector(donate));
+    UILabel *l = InkLabel(CGRectMake(16, 12, 264, [self aboutHeight])); l.numberOfLines = 0; l.font = [OMFont plain:14];
+    l.text = [NSString stringWithFormat:@"OpenMusic\nVersion %@\nDeveloper: evergreenpro\n\nThe fully fledged modern music player for old iPhones. Your own music, lyrics, playlists and scrobbling. This app is fully open source.", VERSION];
+    [c.contentView addSubview:l];
+    UIButton *give = Button(c.contentView, @"Donate", 18, CGRectMake(16, [self aboutHeight] + 24, 264, 40), self, @selector(donate));
     give.backgroundColor = Accent(); give.tintColor = [UIColor whiteColor]; give.layer.cornerRadius = 12;
     c.selectionStyle = UITableViewCellSelectionStyleNone;
   } else {
@@ -2296,6 +2338,10 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
   CAShapeLayer *m = [CAShapeLayer layer]; m.path = [UIBezierPath bezierPathWithRoundedRect:c.bounds byRoundingCorners:k cornerRadii:CGSizeMake(18, 18)].CGPath; c.layer.mask = m;
 }
 - (void)tableView:(UITableView *)t willDisplayHeaderView:(UIView *)v forSection:(NSInteger)s { ((UITableViewHeaderFooterView *)v).textLabel.font = [OMFont plain:13]; }
+- (CGFloat)aboutHeight {
+  NSString *t = [NSString stringWithFormat:@"OpenMusic\nVersion %@\nDeveloper: evergreenpro\n\nThe fully fledged modern music player for old iPhones. Your own music, lyrics, playlists and scrobbling. This app is fully open source.", VERSION];
+  return ceil([t boundingRectWithSize:CGSizeMake(264, 1000) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [OMFont plain:14]} context:nil].size.height) + 2;
+}
 - (void)donate {
   Sheet(self, @"Support OpenMusic", @[@"Buy Me a Coffee", @"UPI"], ^(NSString *x) {
     if (![x isEqual:@"UPI"]) { [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://buymeacoffee.com/evergreenpro"] options:@{} completionHandler:nil]; return; }
@@ -2415,8 +2461,8 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
     [self navigationController:n willShowViewController:n.topViewController animated:NO];
   }
   if ([tc.presentedViewController isKindOfClass:[CardSheet class]]) { // the settings sheet follows the theme too
-    UINavigationController *n = ((CardSheet *)tc.presentedViewController).inner; Merge(n.navigationBar); n.navigationBar.tintColor = Accent(); n.navigationBar.barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault;
-    for (UIViewController *v in n.viewControllers) if (v.isViewLoaded && [v isKindOfClass:[UITableViewController class]]) { ((UITableViewController *)v).tableView.backgroundColor = Paper(); [((UITableViewController *)v).tableView reloadData]; }
+    UINavigationController *n = ((CardSheet *)tc.presentedViewController).inner; MergeWith(n.navigationBar, SheetColor()); n.navigationBar.tintColor = Accent(); n.navigationBar.barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault;
+    for (UIViewController *v in n.viewControllers) if (v.isViewLoaded && [v isKindOfClass:[UITableViewController class]]) { ((UITableViewController *)v).tableView.backgroundColor = SheetColor(); [((UITableViewController *)v).tableView reloadData]; }
   }
   [mini stop]; mini = [[Mini alloc] initIn:tc];
   [[NSNotificationCenter defaultCenter] postNotificationName:@"lib" object:nil];
@@ -2440,9 +2486,11 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
   SettingsVC *v = [SettingsVC new]; v.title = @"Settings";
   v.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"✕" style:UIBarButtonItemStylePlain target:self action:@selector(closeSettings)];
   UINavigationController *n = [[UINavigationController alloc] initWithRootViewController:v];
-  Merge(n.navigationBar); n.navigationBar.barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault;
+  MergeWith(n.navigationBar, SheetColor()); n.navigationBar.barStyle = Dark() ? UIBarStyleBlack : UIBarStyleDefault;
   CardSheet *sheet = [CardSheet new]; sheet.inner = n; sheet.modalPresentationStyle = UIModalPresentationOverFullScreen;
-  v.navigationItem.rightBarButtonItem = nil; v.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:CloseButton(self, @selector(closeSettings))];
+  UILabel *head = InkLabel(CGRectMake(0, 0, 200, 32)); head.text = @"Settings"; head.font = [OMFont bold:24];
+  v.navigationItem.titleView = [UIView new]; v.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:head];
+  v.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:CloseButton(self, @selector(closeSettings))];
   [self.window.rootViewController presentViewController:sheet animated:YES completion:nil];
 }
 - (void)closeSettings { [self.window.rootViewController dismissViewControllerAnimated:YES completion:nil]; }
@@ -2492,6 +2540,9 @@ static void CheckUpdate(UIViewController *from, BOOL asked) {
   NSDictionary *old = [D persistentDomainForName:@"com.example.tunes"];
   if (old && ![D boolForKey:@"moved"]) { for (NSString *k in old) [D setObject:old[k] forKey:k]; [D setBool:YES forKey:@"moved"]; }
   self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+  NSMutableArray *unique = [NSMutableArray array]; // drop folders that were added twice
+  for (NSString *f in [D arrayForKey:@"folders"]) if (![unique containsObject:f.stringByStandardizingPath]) [unique addObject:f.stringByStandardizingPath];
+  [D setObject:unique forKey:@"folders"];
   [D registerDefaults:@{@"hidehead": @YES, @"rim": @YES}];
   [D removeObjectForKey:@"crash"]; SharedVolume(NO); SharedVolume(YES);
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4*NSEC_PER_SEC), dispatch_get_main_queue(), ^{ CheckUpdate(self.window.rootViewController, NO); });
