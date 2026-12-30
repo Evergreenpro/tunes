@@ -16,9 +16,9 @@ static BOOL Encode(NSURL *src, NSURL *wav, NSURL *tmp) {
     AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}];
   AVAssetWriterInput *in = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:@{AVFormatIDKey: @(kAudioFormatMPEG4AAC), AVSampleRateKey: @44100, AVNumberOfChannelsKey: @2, AVEncoderBitRateKey: @320000}];
   NSDictionary *t = TrackFromFile(src.path);
-  NSMutableArray *tags = [@[Meta(AVMetadataKeySpaceCommon, AVMetadataCommonKeyTitle, t[@"title"]), Meta(AVMetadataKeySpaceCommon, AVMetadataCommonKeyArtist, t[@"artist"]),
-    Meta(AVMetadataKeySpaceCommon, AVMetadataCommonKeyAlbumName, t[@"album"])] mutableCopy];
-  if (t[@"art"]) [tags addObject:Meta(AVMetadataKeySpaceCommon, AVMetadataCommonKeyArtwork, t[@"art"])];
+  NSMutableArray *tags = [@[Meta(AVMetadataKeySpaceiTunes, AVMetadataiTunesMetadataKeySongName, t[@"title"]), Meta(AVMetadataKeySpaceiTunes, AVMetadataiTunesMetadataKeyArtist, t[@"artist"]),
+    Meta(AVMetadataKeySpaceiTunes, AVMetadataiTunesMetadataKeyAlbum, t[@"album"])] mutableCopy];
+  if (t[@"art"]) [tags addObject:Meta(AVMetadataKeySpaceiTunes, AVMetadataiTunesMetadataKeyCoverArt, t[@"art"])];
   if (t[@"lyrics"]) [tags addObject:Meta(AVMetadataKeySpaceiTunes, AVMetadataiTunesMetadataKeyLyrics, t[@"lyrics"])];
   writer.metadata = tags;
   [reader addOutput:out]; [writer addInput:in];

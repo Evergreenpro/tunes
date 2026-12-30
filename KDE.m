@@ -10,6 +10,7 @@
 #include <net/if.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/utsname.h>
 #import "KDE.h"
 #define D [NSUserDefaults standardUserDefaults]
 
@@ -132,8 +133,13 @@ static NSData *Packet(NSString *type, NSDictionary *body) {
   NSMutableData *d = [[NSJSONSerialization dataWithJSONObject:@{@"id": @((long long)([NSDate date].timeIntervalSince1970*1000)), @"type": type, @"body": body} options:0 error:nil] mutableCopy];
   [d appendBytes:"\n" length:1]; return d;
 }
+static NSString *DeviceName(void) {
+  struct utsname u; uname(&u); NSString *hw = @(u.machine), *model = [UIDevice currentDevice].model;
+  NSDictionary *names = @{@"iPhone4,1": @"iPhone 4S", @"iPhone5,1": @"iPhone 5", @"iPhone5,2": @"iPhone 5", @"iPhone5,3": @"iPhone 5c", @"iPhone5,4": @"iPhone 5c"};
+  return [NSString stringWithFormat:@"%@ OpenMusic", names[hw] ?: model];
+}
 static NSData *IdentityPacket(int port) {
-  NSMutableDictionary *b = [@{@"deviceId": DeviceID(), @"deviceName": @"OpenMusic iPhone", @"deviceType": @"phone", @"protocolVersion": @8,
+  NSMutableDictionary *b = [@{@"deviceId": DeviceID(), @"deviceName": DeviceName(), @"deviceType": @"phone", @"protocolVersion": @8,
     @"incomingCapabilities": @[@"kdeconnect.mpris.request"], @"outgoingCapabilities": @[@"kdeconnect.mpris"]} mutableCopy];
   if (port) b[@"tcpPort"] = @(port);
   return Packet(@"kdeconnect.identity", b);
@@ -204,6 +210,7 @@ static void Incoming(KDELink *l, NSDictionary *p) {
     if (!CommandBlock) return;
     if ([b[@"action"] isKindOfClass:[NSString class]]) CommandBlock(b[@"action"], 0);
     if (b[@"SetPosition"]) CommandBlock(@"SetPosition", [b[@"SetPosition"] doubleValue] / 1000);
+    if (b[@"setVolume"]) CommandBlock(@"Volume", [b[@"setVolume"] doubleValue] / 100);
     if (b[@"Seek"]) CommandBlock(@"Seek", [b[@"Seek"] doubleValue] / 1000000);
     SendState(l);
   });
