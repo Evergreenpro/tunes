@@ -5,6 +5,7 @@
 #include <opus_multistream.h>
 #include "mp4audio.h"
 #import "Audio.h"
+#include <strings.h>
 
 // Looks at what is inside, not at the name: 'f' FLAC, 'o' Ogg Opus, 'm' FLAC or Opus in MP4, 0 plays as it is.
 static char Kind(NSString *path) {
@@ -80,6 +81,17 @@ static void Mp4Tag(void *ctx, const char *name, const uint8_t *d, size_t len) {
   NSString *v = key ? [[NSString alloc] initWithBytes:d length:len encoding:NSUTF8StringEncoding] : nil;
   if (v.length) t[key] = v;
 }
+static void VorbisTag(void *ctx, const char *key, const char *value, size_t len) {
+  NSMutableDictionary *t = (__bridge NSMutableDictionary *)ctx;
+  if (!strcasecmp(key, "METADATA_BLOCK_PICTURE")) return;
+  NSString *v = [[NSString alloc] initWithBytes:value length:len encoding:NSUTF8StringEncoding];
+  if (!v.length) return;
+  if (!strcasecmp(key, "ITUNESADVISORY")) { t[@"x"] = @(v.intValue == 1 || v.intValue == 4); return; }
+  static const char *from[] = {"TITLE", "ARTIST", "ALBUM", "GENRE", "DATE", "TRACKNUMBER", "DISCNUMBER", "LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS"};
+  NSString *to[] = {@"title", @"artist", @"album", @"genre", @"date", @"tracknumber", @"discnumber", @"lyrics", @"lyrics", @"lyrics"};
+  for (int i = 0; i < 10; i++) if (!strcasecmp(key, from[i])) { t[to[i]] = v; return; }
+  if (!strcasecmp(key, "ALBUMARTIST") && [t[@"artist"] isEqual:@"Unknown Artist"]) t[@"artist"] = v;
+}
 NSDictionary *TrackFromFile(NSString *path) {
   NSString *ext = path.pathExtension.lowercaseString;
   if (![@[@"mp3", @"m4a", @"mp4", @"aac", @"wav", @"aif", @"aiff", @"flac", @"opus", @"ogg", @"oga"] containsObject:ext]) return nil;
@@ -119,6 +131,8 @@ NSDictionary *TrackFromFile(NSString *path) {
     double d = CMTimeGetSeconds(a.duration);
     if (d > 0) t[@"duration"] = @(d);
   }
+  if (kind == 'f' || kind == 'o') vorbis_tags(path.fileSystemRepresentation, VorbisTag, (__bridge void *)t);
+  t[@"v"] = @2;
   mp4_tags(path.fileSystemRepresentation, Mp4Tag, (__bridge void *)t); // does nothing unless it is an MP4
   if (t[@"tracknumber"]) t[@"no"] = t[@"tracknumber"];
   if (t[@"discnumber"]) t[@"disc"] = t[@"discnumber"];

@@ -96,3 +96,52 @@ void mp4_tags(const char *path, void (*tag)(void *, const char *, const uint8_t 
   }
   fclose(f);
 }
+static uint32_t LE(const uint8_t *p) { return (uint32_t)p[3] << 24 | p[2] << 16 | p[1] << 8 | p[0]; }
+static int comments(const uint8_t *p, size_t n, void (*tag)(void *, const char *, const char *, size_t), void *ctx) {
+  const uint8_t *end = p + n; int found = 0;
+  if (n < 8 || LE(p) > n - 8) return 0;
+  p += 4 + LE(p);
+  uint32_t count = LE(p); p += 4;
+  for (uint32_t i = 0; i < count && end - p >= 4; i++) {
+    uint32_t l = LE(p); p += 4;
+    if (l > (size_t)(end - p)) break;
+    const uint8_t *eq = memchr(p, '=', l < 64 ? l : 64);
+    if (eq) { char key[64] = {0}; memcpy(key, p, eq - p); tag(ctx, key, (const char *)eq + 1, l - (eq - p) - 1); found++; }
+    p += l;
+  }
+  return found;
+}
+int vorbis_tags(const char *path, void (*tag)(void *, const char *, const char *, size_t), void *ctx) {
+  FILE *f = fopen(path, "rb"); if (!f) return 0;
+  uint8_t h[27]; int found = 0;
+  if (fread(h, 1, 10, f) != 10) { fclose(f); return 0; }
+  long start = 0;
+  if (!memcmp(h, "ID3", 3)) start = 10 + ((h[6] & 127) << 21 | (h[7] & 127) << 14 | (h[8] & 127) << 7 | (h[9] & 127));
+  fseek(f, start, SEEK_SET);
+  if (fread(h, 1, 4, f) == 4 && !memcmp(h, "fLaC", 4)) {
+    while (fread(h, 1, 4, f) == 4) {
+      uint32_t l = h[1] << 16 | h[2] << 8 | h[3];
+      if ((h[0] & 127) == 4) { uint8_t *b = malloc(l); if (b && fread(b, 1, l, f) == l) found = comments(b, l, tag, ctx); free(b); break; }
+      if (h[0] & 128 || fseek(f, l, SEEK_CUR)) break;
+    }
+  } else {
+    // Ogg: glue the second packet back together from its pages
+    fseek(f, start, SEEK_SET);
+    uint8_t *packet = NULL; size_t len = 0, room = 0; int done = 0, number = 0;
+    while (!done && fread(h, 1, 27, f) == 27 && !memcmp(h, "OggS", 4)) {
+      uint8_t seg[255]; if (fread(seg, 1, h[26], f) != h[26]) break;
+      for (int i = 0; i < h[26] && !done; i++) {
+        if (len + seg[i] > room) { room = (len + seg[i]) * 2 + 4096; if (room > 32u << 20) { done = 1; break; } uint8_t *more = realloc(packet, room); if (!more) { done = 1; break; } packet = more; }
+        if (fread(packet + len, 1, seg[i], f) != seg[i]) { done = 1; break; }
+        len += seg[i];
+        if (seg[i] < 255) {
+          if (number == 1) { if (len > 8 && !memcmp(packet, "OpusTags", 8)) found = comments(packet + 8, len - 8, tag, ctx); done = 1; }
+          number++; len = 0;
+        }
+      }
+    }
+    free(packet);
+  }
+  fclose(f);
+  return found;
+}
